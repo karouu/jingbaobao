@@ -224,7 +224,7 @@
                 <p class="text-tips">
                   <a
                     href="https://blog.jjb.im/price-protection-policy.html"
-                    target="_block"
+                    target="_blank"
                     v-tippy
                     title="点击了解京东价格保护政策"
                     >只显示在价保有效期内且下单金额大于0的订单</a
@@ -278,6 +278,20 @@
                       />
                       <span class="el-radio-button__inner">价保记录</span>
                     </label>
+                    <label
+                      role="radio"
+                      tabindex="-1"
+                      :class="`el-radio-button el-radio-button--mini ${selectedTab == 'priceCut' ? 'is-active' : ''}`"
+                    >
+                      <input
+                        type="radio"
+                        v-model="selectedTab"
+                        tabindex="-1"
+                        class="el-radio-button__orig-radio"
+                        value="priceCut"
+                      />
+                      <span class="el-radio-button__inner">降价记录</span>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -295,12 +309,12 @@
                         ></i>
                         {{ message.title }}
                       </h4>
-                      <div class="product-box" v-if="message.content.priceCut">
+                      <div class="product-box" v-if="isProductMessage(message)">
                         <div class="good_title">
                           <div class="good_img">
                             <img
-                              v-if="message.content.product"
-                              :src="`https:${message.content.product.img}`"
+                              v-if="message.content.product && message.content.product.img"
+                              :src="normalizeImageUrl(message.content.product.img)"
                               @error.once="backup_picture($event)"
                               class="backup_picture"
                               :alt="message.content.product.name"
@@ -308,16 +322,18 @@
                           </div>
                           <p v-if="message.content.product">
                             <a
+                              v-if="message.content.product.sku"
                               :href="`https://item.jd.com/${message.content.product.sku}.html`"
                               target="_blank"
                               >{{ message.content.product.name }}</a>
+                            <span v-else>{{ message.content.product.name }}</span>
                           </p>
                         </div>
                         <p>
                           <span class="price-cut">{{
                             message.content.priceCut
                           }}</span>
-                          <span class="new-price"><a href="https://cart.jd.com/" target="_black">当前价格：{{ message.content.newPrice }}</a></span>
+                          <span class="new-price"><a href="https://cart.jd.com/" target="_blank">当前价格：{{ message.content.newPrice }}</a></span>
                         </p>
                       </div>
                       <p v-else class="weui-media-box__desc">
@@ -356,9 +372,10 @@
             </a>
             <a
               class="showChangelog weui-tabbar__item"
-              @click="showChangelog"
+              href="https://github.com/karouu/jingbaobao/blob/master/CHANGELOG.md"
               v-tippy
               :title="`当前版本：${currentVersion}，查看京价保最近更新记录`"
+              target="_blank"
               style="position: relative;"
             >
               <img
@@ -384,7 +401,7 @@
             <a
               id="openGithub"
               class="weui-tabbar__item"
-              href="https://github.com/sunoj/jjb"
+              href="https://github.com/karouu/jingbaobao"
               v-tippy
               title="点击查看本插件的全部代码"
               target="_blank"
@@ -574,12 +591,7 @@ export default {
     filteredMessages: function() {
       if (!this.messages || this.messages.length < 1) return [];
       return this.messages.filter((message) => {
-        return (
-          !this.selectedTab ||
-          this.selectedTab == message.type ||
-          (this.selectedTab == "priceProtectionNotice" &&
-            message.type == "notice")
-        );
+        return this.messageBelongsToTab(message);
       });
     },
     emptyMessageText: function() {
@@ -588,6 +600,8 @@ export default {
           return "暂时还没有签到记录";
         case "priceProtectionNotice":
           return "暂时还没有价保记录";
+        case "priceCut":
+          return "暂时还没有购物车降价记录";
         default:
           return "暂时还没有通知记录";
       }
@@ -598,6 +612,8 @@ export default {
           return "登录状态有效时，签到任务会按设定自动运行，也可在任务设置中点击刷新立即执行";
         case "priceProtectionNotice":
           return "发现满足条件的价保机会后，处理结果会显示在这里";
+        case "priceCut":
+          return "购物车商品出现新的降价后会显示在这里";
         default:
           return "任务产生新结果后会自动同步到这里";
       }
@@ -654,6 +670,35 @@ export default {
         event.target.style.display = 'none';
       }
     },
+    isProductMessage: function(message) {
+      return !!(
+        message &&
+        message.content &&
+        typeof message.content == "object" &&
+        message.content.priceCut
+      );
+    },
+    normalizeImageUrl: function(url) {
+      if (!url) return "";
+      if (/^(https?:|data:|chrome-extension:)/.test(url)) return url;
+      return url.indexOf("//") == 0 ? `https:${url}` : url;
+    },
+    messageBelongsToTab: function(message) {
+      if (!this.selectedTab) return true;
+      if (!message) return false;
+      switch (this.selectedTab) {
+        case "checkin_notice":
+          return message.type == "checkin_notice";
+        case "priceCut":
+          return message.type == "priceCut";
+        case "priceProtectionNotice":
+          return message.type == "priceProtectionNotice" ||
+            String(message.taskId) == "1" ||
+            message.batch == "jiabao-run";
+        default:
+          return this.selectedTab == message.type;
+      }
+    },
     renderMessages: function(messages) {
       if (!messages) {
         messages = getSetting("jjb_messages", []);
@@ -663,6 +708,7 @@ export default {
           }
         });
       }
+      messages = Array.isArray(messages) ? messages : [];
       const removedTaskIds = ["2", "5", "14", "15", "16", "22", "23"];
       const removedTypes = ["coupon", "couponReceived", "goldCoinReceived", "beanReceived"];
       const removedBatches = ["baitiao", "gcmall"];
@@ -684,29 +730,26 @@ export default {
         orders = getSetting("jjb_orders", []);
         chrome.runtime.sendMessage({ action: "getOrders" });
       }
+      orders = Array.isArray(orders) ? orders : [];
       let skuPriceList = getSetting("skuPriceList", {});
       let suspendedApplyIds = getSetting("suspendedApplyIds", []);
-      if (orders) {
-        orders = orders.map(function(order) {
-          order.displayTime = readableTime(
-            DateTime.fromMillis(order.timestamp)
-          );
-          order.goods = uniqueGoods(order.goods);
-          order.goods = order.goods.map(function(good, index) {
-            good.suspended =
-              _.indexOf(
-                suspendedApplyIds,
-                `applyBT_${order.id}_${good.sku}_${index + 1}`
-              ) > -1
-                ? "suspended"
-                : false;
-            return good;
-          });
-          return order;
+      orders = orders.map(function(order) {
+        order.displayTime = readableTime(
+          DateTime.fromMillis(order.timestamp)
+        );
+        order.goods = uniqueGoods(order.goods);
+        order.goods = order.goods.map(function(good, index) {
+          good.suspended =
+            _.indexOf(
+              suspendedApplyIds,
+              `applyBT_${order.id}_${good.sku}_${index + 1}`
+            ) > -1
+              ? "suspended"
+              : false;
+          return good;
         });
-      } else {
-        orders = [];
-      }
+        return order;
+      });
       let promotions = this.getPromotions();
       orders.splice(1, 0, ...promotions);
       this.orders = orders;

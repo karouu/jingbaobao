@@ -475,17 +475,20 @@ export default {
   },
   computed: {
     tasks: function() {
-      return this.taskList.filter(task => !task.new);
+      return Array.isArray(this.taskList) ? this.taskList : [];
     }
   },
   methods: {
+    showSavedToast: function() {
+      this.$toast.show({
+        text: "设置已保存",
+        time: "500"
+      });
+    },
     taskFrequencyUpdate: function(task, event) {
       saveSetting(`job${task.id}_frequency`, event.target.value);
       this.getTaskList();
-      this.$toast.show({
-        text: "设置已保存",
-        time: "500" //显示的时间
-      });
+      this.showSavedToast();
     },
 
     onSettingChange: function(settingKey, event) {
@@ -522,6 +525,7 @@ export default {
           })
           .then(async val => {
             saveSetting(settingKey, value);
+            this.showSavedToast();
           })
           .catch(() => {
             setTimeout(() => {
@@ -532,11 +536,8 @@ export default {
           });
       } else {
         saveSetting(settingKey, value);
+        this.showSavedToast();
       }
-      this.$toast.show({
-        text: "设置已保存",
-        time: "500" //显示的时间
-      });
     },
     // 换 Tips
     changeTips: function() {
