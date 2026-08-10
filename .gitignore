@@ -1,7 +1,11 @@
 node_modules
-yarn-error.log
-.vscode
 build
 dist/
-package-lock.json
 tmp/
+
+yarn-error.log
+package-lock.json
+.vscode
+.DS_Store
+
+

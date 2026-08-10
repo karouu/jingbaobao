@@ -3,13 +3,12 @@ const { VueLoaderPlugin } = require('vue-loader');
 const { CleanWebpackPlugin } = require('clean-webpack-plugin');
 const CopyPlugin = require('copy-webpack-plugin');
 const { EnvironmentPlugin, DefinePlugin } = require('webpack');
+const packageInfo = require('./package.json');
 
 function modifyManifest(buffer) {
   let manifest = JSON.parse(buffer.toString());
 
-  if (process.env.VERSION) {
-    manifest.version = process.env.VERSION;
-  }
+  manifest.version = process.env.VERSION || packageInfo.version;
 
   return JSON.stringify(manifest, null, 2);
 }
@@ -121,7 +120,7 @@ module.exports = {
     new EnvironmentPlugin({
       NODE_ENV: 'development',
       BROWSER: 'chrome',
-      VERSION: '0.1.1',
+      VERSION: packageInfo.version,
       BUILDID: 0
     })
   ]

@@ -3,7 +3,7 @@
   "name": "京价保 - 京东价保助手",
   "short_name": "京价保",
   "description": "京价保是一个监控京东商品价格变化，即时提供价保申请信息的浏览器插件",
-  "version": "1.15.9",
+  "version": "1.15.13",
   "background": {
     "service_worker": "static/service_worker.js"
   },
