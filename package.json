@@ -1,6 +1,6 @@
 {
-  "name": "jjb",
-  "version": "1.15.13",
+  "name": "jingbaobao-lite",
+  "version": "2.0.2",
   "author": "Da",
   "private": true,
   "scripts": {
@@ -9,16 +9,11 @@
     "dev": "webpack --watch"
   },
   "dependencies": {
-    "@antv/g2": "^4.2.10",
     "@babel/runtime": "^7.23.0",
-    "@sunoj/touchemulator": "^0.0.2",
     "dexie": "^4.0.0",
-    "jobs": "^0.0.4",
     "jquery": "^3.7.1",
-    "lodash": "^4.17.21",
     "logline": "^1.1.4",
     "luxon": "^3.4.0",
-    "tippy.js": "^6.3.7",
     "vue": "^3.4.0",
     "weui": "^2.5.15"
   },

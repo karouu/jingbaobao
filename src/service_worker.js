@@ -22,8 +22,8 @@ async function setupOffscreenDocument(path) {
         try {
             creating = chrome.offscreen.createDocument({
                 url: path,
-                reasons: ['DOM_SCRAPING', 'BLOBS', 'IFRAME_SCRIPTING', 'AUDIO_PLAYBACK'],
-                justification: 'Running legacy background logic including DOM manipulation, LocalStorage and Audio',
+                reasons: ['DOM_SCRAPING', 'IFRAME_SCRIPTING'],
+                justification: 'Run fixed daily JD sign-in and order price-protection pages',
             });
             await creating;
         } finally {
@@ -95,9 +95,6 @@ chrome.notifications.onButtonClicked.addListener(async (notificationId, buttonIn
 chrome.runtime.onStartup.addListener(ensureOffscreen);
 chrome.runtime.onInstalled.addListener(async (details) => {
     await ensureOffscreen();
-    if (details.reason === 'install') {
-        chrome.tabs.create({ url: "start.html" });
-    }
 });
 
 // Comprehensive Chrome API proxy for offscreen document
@@ -254,11 +251,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         'getPriceProtectionSetting',
         'setVariable', 'priceProtectionNotice', 'checkin_notice',
         'saveAccount', 'runStatus', 'create_tab',
-        'productPrice', 'promotions', 'getPageSetting',
-        'openLogin', 'openPricePro', 'paid', 'getPriceChart', 'getMessages',
+        'productPrice', 'getPageSetting',
+        'openLogin', 'openPricePro', 'getMessages', 'deleteMessage',
         'getOrders', 'clearUnread', 'openUrlAsMoblie', 'getProductPrice',
         'loginFailed', 'option', 'runTask', 'findOrder', 'findGood', 'myTab',
-        'notice', 'beanCheckinPageResult', 'taskRunResult'
+        'notice', 'beanCheckinPageResult'
     ];
 
     // Ignore messages that are already forwarded to offscreen to prevent infinite loops
@@ -302,8 +299,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (info.menuItemId === "open-popup") {
         chrome.windows.create({
             url: chrome.runtime.getURL("popup.html"),
-            width: 800,
-            height: 620,
+            width: 460,
+            height: 700,
             top: 0,
             type: "popup",
             state: 'normal'

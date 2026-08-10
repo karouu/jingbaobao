@@ -1,4 +1,4 @@
-// 京价保
+// 京保保Lite
 import 'weui';
 import weui from './shim/weui.js';
 
@@ -177,81 +177,9 @@ function apply(applyBtn, priceInfo, setting) {
 }
 
 
-// 提取优惠信息
-function seekPromInfo(platform) {
-  let urlInfo, sku
-  let promotions = []
-  if (platform == 'pc') {
-    urlInfo = /(https|http):\/\/item.jd.com\/([0-9]*).html/g.exec(window.location.href);
-    if (!urlInfo) return
-    sku = urlInfo[2]
-
-    $(".prom-gift-list .prom-gift-item").each(function (index, giftDom) {
-      let number, img, description, link
-      number = $(giftDom).find(".gift-number").text()
-      if ($(giftDom).find("a")) {
-        link = $(giftDom).find("a").attr("href")
-        img = $(giftDom).find(".gift-img").attr("src")
-        description = $(giftDom).find("a").attr("title")
-      }
-      promotions.push({
-        typeName: "赠品",
-        number,
-        img,
-        description,
-        link
-      })
-    })
-    $(".p-promotions .prom-item").each(function (index, promDom) {
-      let typeName, code, description, link
-      typeName = $(promDom).find(".hl_red_bg").text()
-      code = $(promDom).data("code")
-      description = $(promDom).find(".hl_red").text()
-      if ($(promDom).find("a")) {
-        link = $(promDom).find("a").attr("href")
-      }
-      promotions.push({
-        typeName,
-        code,
-        description,
-        link
-      })
-    })
-  } else {
-    urlInfo = /(https|http):\/\/(item.m.jd.com|mitem.jd.hk)\/product\/([0-9]*).html/g.exec(window.location.href);
-    if (!urlInfo) return
-    sku = urlInfo[3]
-    $(".mod_discount .detail_prom .prom_item").each(function (index, promDom) {
-      let typeName, code, description, link
-      typeName = $(promDom).find(".hl_red_bg").text()
-      code = $(promDom).find(".de_tag").data("code")
-      description = $(promDom).find(".de_span").text()
-      if ($(promDom).find("a")) {
-        link = $(promDom).find("a").attr("href")
-      }
-      promotions.push({
-        typeName,
-        code,
-        description,
-        link
-      })
-    })
-  }
-
-  // 通知促销
-  chrome.runtime.sendMessage({
-    action: 'promotions',
-    sku,
-    promotions
-  }, function (response) {
-  });
-}
-
 // 提取价格信息
 function seekPriceInfo(platform) {
   let urlInfo, sku, price, normal_price, presale_price, plus_price, pingou_price, spec_price, orgin_price, skuName, earnest_price
-  // 顺便获取促销
-  seekPromInfo(platform)
   if (platform == 'pc') {
     urlInfo = /(https|http):\/\/item.jd.com\/([0-9]*).html/g.exec(window.location.href);
     if (!urlInfo) return null
@@ -675,107 +603,6 @@ function runStatus(task, parameters) {
   }, parameters))
 }
 
-// 32：购物车降价
-function priceCutNotice(task) {
-  if (!task || task.frequency == 'never' || window.top !== window) return
-  weui.toast('京价保运行中', 1000)
-  runStatus(task)
-  let attempts = 0
-  let finished = false
-  const getCartItems = function () {
-    const selector = [
-      '.item-list .item-item',
-      '.cart-tbody .item-item',
-      '.cart-item',
-      '[class*="cart-item-"]',
-      '[class*="CartItem"]',
-      '[data-sku]',
-      '[data-skuid]'
-    ].join(',')
-    const seen = new Set()
-    return $(selector).toArray().filter((node) => {
-      const item = $(node)
-      const text = (item.text() || '').replace(/\s+/g, '')
-      const sku = item.attr('skuId') || item.attr('data-sku') || item.attr('data-skuid') || extractSkuFromUrl(item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').first().attr('href'))
-      const key = sku || item.attr('id') || text.slice(0, 80)
-      if (!key || seen.has(key)) return false
-      if (!sku && text.indexOf('降价') < 0 && item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').length < 1) return false
-      seen.add(key)
-      return text.length > 0
-    })
-  }
-  const getPriceCutText = function (item) {
-    const candidate = item.find('.pro-tiny-tip, [class*="reduce"], [class*="discount"], [class*="cut"], [class*="decrease"]').toArray().map((node) => normalizeText($(node).text())).find(text => text.indexOf('降价') > -1)
-    if (candidate) return candidate
-    const match = normalizeText(item.text()).match(/[^，。；;、\s]*降价[^，。；;、\s]*/)
-    return match ? match[0] : '商品价格已降低'
-  }
-  const reportResult = function (status, content) {
-    if (finished) return
-    finished = true
-    chrome.runtime.sendMessage({
-      action: 'taskRunResult',
-      taskId: task.id,
-      payload: { status, content }
-    })
-  }
-  const inspectCart = function () {
-    if (finished) return
-    attempts += 1
-    const pageText = ($('body').text() || '').replace(/\s+/g, '')
-    const items = $(getCartItems())
-    if (items.length < 1 && /(请登录|账号登录|登录后同步)/.test(pageText)) {
-      reportResult('failed', '购物车页面未登录，请登录京东后重新运行任务')
-      return
-    }
-    const cartReady = items.length > 0 || /(购物车空空如也|购物车还是空的|暂无商品)/.test(pageText)
-    if (cartReady) {
-      let priceCutCount = 0
-      const reportedKeys = new Set()
-      items.each(function () {
-        const item = $(this)
-        const itemText = (item.text() || '').replace(/\s+/g, '')
-        if (itemText.indexOf('降价') < 0) return
-        const itemLink = item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').first()
-        const sku = item.attr('skuId') || item.attr('data-sku') || item.attr('data-skuid') || extractSkuFromUrl(itemLink.attr('href'))
-        const productName = normalizeText(item.find('.p-name a, .p-name, [class*="name"]').first().text()) || normalizeText(itemLink.text())
-        const productKey = sku || item.attr('id') || productName
-        if (!productKey || reportedKeys.has(productKey)) return
-        reportedKeys.add(productKey)
-        const priceCut = getPriceCutText(item)
-        const productPrice = normalizeText(item.find('.p-price strong, .p-price, [class*="price"] strong, [class*="price"]').first().text())
-        const productImg = item.find('.p-img img, img').first().attr('src') || item.find('.p-img img, img').first().attr('data-lazy-img')
-        const lastPriceCut = localStorage.getItem('jjb-cart-price-cut:' + productKey)
-        if (lastPriceCut == priceCut) return
-        localStorage.setItem('jjb-cart-price-cut:' + productKey, priceCut)
-        priceCutCount += 1
-        chrome.runtime.sendMessage({
-          action: 'notice',
-          type: 'priceCut',
-          task: task,
-          log: true,
-          status: 'success',
-          title: '发现购物车商品降价',
-          content: {
-            product: { img: productImg, name: productName, sku: sku },
-            priceCut: priceCut,
-            newPrice: productPrice || '请打开购物车查看'
-          }
-        })
-      })
-      reportResult('success', priceCutCount > 0 ? `购物车检查完成，发现${priceCutCount}件新的降价商品` : `购物车检查完成，检查了${items.length}件商品，未发现新的降价`)
-      return
-    }
-    if (attempts >= 20) {
-      reportResult('failed', '未识别到购物车商品列表，页面可能尚未加载完成或结构已调整')
-      return
-    }
-    window.setTimeout(inspectCart, 750)
-  }
-  inspectCart()
-}
-
-
 // 生鲜价保模式
 function modifyRefundType(mode = "m") {
   getSetting('refund_type', (setting) => {
@@ -815,7 +642,7 @@ function modifyRefundType(mode = "m") {
 function priceProtect(task) {
   if (!task || task.frequency == 'never') return
 
-  weui.toast('京价保运行中', 3500)
+  weui.toast('京保保Lite运行中', 3500)
   let attempts = 0
   let finished = false
   let timer = null
@@ -917,7 +744,7 @@ function createAutoLoginElement() {
   p.setAttribute('data-jjb-auto-login', 'true');
   let span = document.createElement('span');
   span.className = 'jjb-login';
-  span.textContent = '让京价保记住密码并自动登录';
+  span.textContent = '让京保保Lite记住密码并自动登录';
   p.appendChild(span);
   return p;
 }
@@ -1014,7 +841,7 @@ function autoLogin(account, type) {
     // console.log('当前时段无可用自动登录配额，暂不运行自动登录', type)
     return
   }
-  weui.toast('京价保正在自动登录', 1000);
+  weui.toast('京保保Lite正在自动登录', 1000);
   function login(type) {
     chrome.runtime.sendMessage({
       action: "autoLogin",
@@ -1047,7 +874,7 @@ function autoLogin(account, type) {
     }
     // 如果此前已经登录失败
     if (account.loginState && account.loginState.state == 'failed') {
-      $(".tips-inner .cont-wrapper p").text('由于在' + account.loginState.displayTime + '自动登录失败（原因：' + account.loginState.message + '），京价保暂停自动登录').css('color', '#f73535').css('font-size', '14px')
+      $(".tips-inner .cont-wrapper p").text('由于在' + account.loginState.displayTime + '自动登录失败（原因：' + account.loginState.message + '），京保保Lite暂停自动登录').css('color', '#f73535').css('font-size', '14px')
       $(".login-wrap .tips-wrapper").hide()
       $("#content .tips-wrapper").css('background', '#fff97a')
     } else {
@@ -1298,6 +1125,18 @@ function beanCheckin(task) {
       if (/(no-sign|nosign|un-sign|unsigned|continuity-no-sign)/i.test(currentClass)) return false
       if (/(continuity-sign|has-sign|already-sign|sign-in|signed|finish|complete|done|success)/i.test(currentClass)) return true
     }
+    const completedNode = signRoot
+      .find('.node.sign-in, .node.signed, .node.has-sign, .node.continuity-sign')
+      .filter(':visible')
+      .first()
+    const currentText = currentNode.length ? normalizeText(currentNode.text()) : ''
+    if (
+      completedNode.length &&
+      completedNode.is('.prev') &&
+      /^(明天|tomorrow)$/i.test(currentText)
+    ) {
+      return true
+    }
     return /(今日已签到|已签到|已领取|明天再来)/.test(normalizeText(signRoot.text()))
   }
   const findSdkCheckinButton = function () {
@@ -1451,10 +1290,6 @@ function triggerTask(task) {
     case '11':
       beanCheckin(task)
       break;
-    // 32: 购物车降价
-    case '32':
-      priceCutNotice(task)
-      break;
     default:
       break;
   }
@@ -1534,15 +1369,8 @@ function CheckDom() {
     setTimeout(syncOrderCenterOrders, 10000);
   }
 
-  // 商品页
-  if (window.location.host == 'item.jd.com') {
-    setTimeout(() => {
-      seekPriceInfo('pc');
-    }, 1500);
-  }
-
-  // 移动商品页
-  if (window.location.host == 'item.m.jd.com') {
+  // 仅离屏价保检查需要读取移动商品页价格
+  if (window.location.host == 'item.m.jd.com' && window.top !== window) {
     setTimeout(() => {
       seekPriceInfo("m");
     }, 500);

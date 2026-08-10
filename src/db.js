@@ -116,8 +116,14 @@ async function updateMessages() {
   return messages;
 }
 
+async function deleteMessage(messageId) {
+  if (!messageId) return await updateMessages()
+  await db.messages.delete(String(messageId))
+  return await updateMessages()
+}
+
 async function cleanupDeprecatedTaskData() {
-  const deprecatedTaskIds = new Set(['2', '5', '14', '15', '16', '22', '23'])
+  const deprecatedTaskIds = new Set(['2', '5', '14', '15', '16', '22', '23', '32'])
   const deprecatedTypes = new Set(['coupon', 'couponReceived', 'goldCoinReceived', 'beanReceived'])
   const deprecatedBatches = new Set(['baitiao', 'gcmall'])
   const deletedMessages = await db.messages.filter(message => (
@@ -223,6 +229,7 @@ export {
   updateOrders,
   newMessage,
   updateMessages,
+  deleteMessage,
   cleanupBeanCheckinMessages,
   cleanupDeprecatedTaskData,
   addTaskLog,

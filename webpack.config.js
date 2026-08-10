@@ -15,13 +15,11 @@ function modifyManifest(buffer) {
 
 module.exports = {
   mode: process.env.NODE_ENV || 'development',
-  devtool: 'cheap-module-source-map',
+  devtool: process.env.NODE_ENV === 'production' ? false : 'cheap-module-source-map',
   entry: {
     service_worker: './src/service_worker.js',
     background: './src/background.js',
     content_script: './src/content_script.js',
-    priceChart: './src/priceChart.js',
-    start: './src/start.js',
     popup: './src/popup.js'
   },
   output: {
@@ -90,20 +88,12 @@ module.exports = {
             return modifyManifest(content)
           }
         },
-        { from: 'public', to: '.', globOptions: { ignore: ['**/manifest.json'] } },
-        { from: 'static/audio/beans.ogg', to: 'static/audio/beans.ogg' },
-        { from: 'static/audio/price_protection.ogg', to: 'static/audio/price_protection.ogg' },
+        { from: 'public/popup.html', to: 'popup.html' },
+        { from: 'public/offscreen.html', to: 'offscreen.html' },
+        { from: 'public/rules.json', to: 'rules.json' },
         {
           from: 'static/image/icon',
           to: 'static/image/icon'
-        },
-        {
-          from: 'src/mobile_script.js',
-          to: 'static/mobile_script.js'
-        },
-        {
-          from: 'node_modules/@sunoj/touchemulator/touch-emulator.js',
-          to: 'static/touch-emulator.js'
         },
         {
           from: 'node_modules/jquery/dist/jquery.min.js',

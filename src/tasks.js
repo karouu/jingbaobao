@@ -4,6 +4,16 @@ import { getSetting, readableTime } from './utils'
 import { getTaskUsageImmediately, getTodayMessagesByTaskIdImmediately } from './db'
 
 const priceProUrl = "https://msitepp-fm.jd.com/rest/priceprophone/priceProPhoneMenu"
+const liteSchedule = {
+  beanCheckin: {
+    hour: 9,
+    minute: 0
+  },
+  orders: {
+    hour: 10,
+    minute: 0
+  }
+}
 const frequencyOptionText = {
   '2h': "每2小时",
   '5h': "每5小时",
@@ -21,15 +31,15 @@ const tasks = [
   {
     id: '1',
     src: {
-      m: "https://msitepp-fm.jd.com/rest/priceprophone/priceProPhoneMenu",
       pc: "https://pcsitepp-fm.jd.com/rest/pricepro/priceapply"
     },
-    title: '价格保护',
-    description: "价格保护只显示京东系统尚在价保有效期内的商品",
+    title: '最近订单与价保',
+    description: "每天固定刷新京东系统尚在价保有效期内的最近订单并检查价差",
     mode: 'tab',
-    type: ['pc', 'm'],
-    frequencyOption: ['2h', '5h', 'daily', 'never'],
-    frequency: '5h',
+    type: ['pc'],
+    frequencyOption: ['daily'],
+    frequency: 'daily',
+    schedule: liteSchedule.orders,
     location: {
       host: ['pcsitepp-fm.jd.com', 'msitepp-fm.jd.com']
     },
@@ -50,8 +60,9 @@ const tasks = [
     checkin: true,
     mode: 'tab',
     type: ['pc'],
-    frequencyOption: ['daily', 'never'],
+    frequencyOption: ['daily'],
     frequency: 'daily',
+    schedule: liteSchedule.beanCheckin,
     location: {
       host: ['bean.jd.com'],
       pathname: ['/myJingBean/list']
@@ -60,27 +71,6 @@ const tasks = [
       weekly: 14,
       daily: 6,
       hour: 4
-    }
-  },
-  {
-    id: '32',
-    src: {
-      pc: 'https://cart.jd.com',
-    },
-    url: 'https://cart.jd.com',
-    title: '购物车降价提醒',
-    description: "在购物车商品发生降价时提醒（将商品加入购物放几天京东有机会会定向降价）",
-    mode: 'tab',
-    location: {
-      host: ['cart.jd.com']
-    },
-    type: ['pc'],
-    frequencyOption: ['2h', '5h', 'daily', 'never'],
-    frequency: '2h',
-    rateLimit: {
-      weekly: 55,
-      daily: 10,
-      hour: 2
     }
   },
 ]
@@ -94,9 +84,6 @@ let findTaskPlatform = function (task) {
 }
 
 let getTask = function (taskId, currentPlatform) {
-  let taskParameters = getSetting('task-parameters', [])
-  let taskSettings = getSetting(`task-${taskId}:settings`, {})
-  let parameters = (Array.isArray(taskParameters) && taskParameters.length > 0) ? taskParameters.find(t => t.id == taskId.toString()) : {}
   let definedTask = tasks.find(t => t.id == taskId.toString())
   if (!definedTask) {
     return {
@@ -114,11 +101,13 @@ let getTask = function (taskId, currentPlatform) {
       daily: 5,
       hour: 2
     }
-  }, definedTask, parameters, taskSettings)
+  }, definedTask)
   task.src = definedTask.src
   task.mode = definedTask.mode
   task.location = definedTask.location
   task.type = definedTask.type
+  task.frequency = definedTask.frequency
+  task.schedule = definedTask.schedule
   task.key = definedTask.key
   task.checkin = definedTask.checkin || false
   task.deprecated = definedTask.deprecated || false
@@ -126,7 +115,7 @@ let getTask = function (taskId, currentPlatform) {
   else delete task.url
   let taskStatus = {}
   taskStatus.platform = findTaskPlatform(task);
-  taskStatus.frequency = getSetting(`job${taskId}_frequency`, task.frequency)
+  taskStatus.frequency = task.frequency
   taskStatus.usage = getTaskUsageImmediately(taskId)
   taskStatus.last_run_at = localStorage.getItem(`job${task.id}_lasttime`) ? parseInt(localStorage.getItem(`job${task.id}_lasttime`)) : null
   taskStatus.last_run_description = taskStatus.last_run_at ? "上次运行： " + readableTime(DateTime.fromMillis(Number(taskStatus.last_run_at))) : "从未执行";
@@ -200,6 +189,7 @@ let getTasks = function (currentPlatform) {
 
 export {
   priceProUrl,
+  liteSchedule,
   frequencyOptionText,
   mapFrequency,
   tasks,

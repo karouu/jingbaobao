@@ -1,5 +1,37 @@
 # Changelog
 
+## Ver2.0.2  2026-08-10
+
+### Fixed
+- Fixed manual JD Bean sign-in remaining in the running state after the current JD sign-in widget moved today's completed marker to `.node.prev.sign-in` and advanced `.node.current` to “明天”.
+- Prevented an already-completed daily sign-in from clicking the widget's persistent image button again and timing out as failed.
+
+## Ver2.0.1  2026-08-10
+
+### Added
+- Added a manual JD Bean sign-in action, live bean-balance display, and a dedicated sign-in record list with per-record deletion.
+
+### Changed
+- Sign-in records now show the date, daily balance difference, cumulative balance gains, and current bean balance; the bold prefix ends after the cumulative value.
+- Successful JD Bean sign-ins update the Lite UI silently, while failed sign-ins send a Chrome notification.
+
+### Fixed
+- A JD Bean result is only considered successful when the page returns a valid current balance.
+- Daily and cumulative bean gains continue to use saved daily balance snapshots only, with each day's gain calculated as today's balance minus yesterday's balance.
+
+## Ver2.0.0  2026-08-10
+
+### Changed
+- Launched the new `京保保Lite` edition with only daily JD Bean sign-in and recent-order price protection.
+- Replaced configurable task frequencies with fixed browser-local schedules: JD Bean sign-in at 09:00 and order/price-protection refresh at 10:00.
+- Rebuilt the popup as a compact single-screen dashboard with no settings tab, showing sign-in state, refresh state, recent orders, current prices, price differences, and a direct price-protection action.
+- Removed the cart price-drop task, promotion collection, product price-chart injection, mobile touch emulation, and first-run guide from the Lite runtime bundle.
+- Reduced production output to the four required extension bundles and disabled production source maps.
+
+### Preserved
+- Retained daily JD Bean balance snapshots and cumulative gain notifications.
+- Retained automatic order price checks and automatic price-protection submission for eligible price drops.
+
 ## Ver1.15.13  2026-08-10
 
 ### Fixed

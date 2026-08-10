@@ -1,12 +1,11 @@
 $ = window.$ = window.jQuery = require('jquery')
-import * as _ from "lodash"
 import Logline from 'logline'
 import { DateTime } from 'luxon'
-import { priceProUrl, mapFrequency, getTask, getTasks } from './tasks'
+import { getTask, getTasks } from './tasks'
 import { rand, getSetting, saveSetting, macId } from './utils'
 import { getLoginState } from './account'
 
-import { findGood, findOrder, updateOrders, newMessage, updateMessages, cleanupBeanCheckinMessages, cleanupDeprecatedTaskData, addTaskLog, findAndUpdateTaskResult } from './db'
+import { findGood, findOrder, updateOrders, newMessage, updateMessages, deleteMessage, cleanupBeanCheckinMessages, cleanupDeprecatedTaskData, addTaskLog, findAndUpdateTaskResult } from './db'
 
 Logline.using(Logline.PROTOCOL.INDEXEDDB)
 
@@ -17,7 +16,6 @@ let logger = {}
 let autoLoginQuota = {}
 let mLoginUrl = "https://home.m.jd.com/myJd/newhome.action"
 let priceProPage = null
-let currentTask = null
 
 $.ajaxSetup({
   headers: { 'x-machine-id': macId() }
@@ -124,6 +122,10 @@ function handleAlarm(alarm) {
   log('background', "onAlarm", alarm)
   let taskId = alarm.name.split('_').length > 1 ? alarm.name.split('_')[1] : null
   switch (true) {
+    case alarm.name.startsWith('liteDaily_'):
+      scheduleJob(getTask(taskId))
+      runJob(taskId)
+      break;
     case alarm.name.startsWith('runScheduleJob'):
       runJob(taskId)
       break;
@@ -227,7 +229,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // 通知商品价格
         case 'productPrice':
           let is_plus = (getSetting('is_plus') ? getSetting('is_plus') == 'checked' : false) || (getSetting('jjb_plus') == 'Y')
-          let disable_pricechart = (getSetting('disable_pricechart') ? getSetting('disable_pricechart') == 'checked' : false)
           let priceInfo = {
             sku: msg.sku,
             name: msg.name,
@@ -253,17 +254,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }, priceInfo), '*');
             }
           }
-          // 价格追踪
           savePrice(priceInfo)
-          if (!disable_pricechart && priceInfo.sku) {
-            reportPrice(priceInfo)
-          }
           done(priceInfo)
-          break;
-        // 促销信息
-        case 'promotions':
-          reportPromotions(msg)
-          done({ result: "promotions_reported" })
           break;
         // 保存登录状态
         case 'saveLoginState':
@@ -326,10 +318,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'beanCheckinPageResult':
           task = getTask(msg.taskId)
           done(await recordBeanCheckinPageResult(task, msg.payload || {}))
-          break;
-        case 'taskRunResult':
-          task = getTask(msg.taskId)
-          done(await recordTaskRunResult(task, msg.payload || {}))
           break;
         case 'getAccount':
           let account = getSetting('jjb_account', null)
@@ -424,29 +412,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (!msg.silent) {
             const noticeMessage = typeof msg.content == 'string'
               ? msg.content
-              : (msg.content && msg.content.priceCut
-                ? `${msg.content.product && msg.content.product.name ? msg.content.product.name + ' ' : ''}${msg.content.priceCut}`
-                : msg.title)
+              : msg.title
             sendChromeNotification(new Date().getTime().toString() + '_' + (msg.type || msg.batch || 'notice'), {
               type: "basic",
-              title: msg.title || "京价保通知",
+              title: msg.title || "京保保Lite通知",
               message: noticeMessage || "有新的任务通知",
-              iconUrl: msg.type == 'priceCut' ? moneyIcon : beanIcon
+              iconUrl: beanIcon
             })
           }
           done({ result: "notice_sent" })
           break;
         case 'priceProtectionNotice':
-          var play_audio = getSetting('play_audio')
-          var hide_good = getSetting('hide_good')
-          if (play_audio && play_audio == 'checked' || msg.test) {
-            var myAudio = new Audio();
-            myAudio.src = "static/audio/price_protection.ogg";
-            myAudio.play();
-          }
-          if (!hide_good || hide_good != 'checked') {
-            msg.content = (msg.product_name ? msg.product_name.substr(0, 22) : '') + msg.content
-          }
+          msg.content = (msg.product_name ? msg.product_name.substr(0, 22) : '') + msg.content
           if (!msg.silent) {
             sendChromeNotification(new Date().getTime().toString() + '_' + msg.batch, {
               type: "basic",
@@ -458,27 +435,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           done({ result: "notice_sent" })
           break;
         case 'checkin_notice':
-          var mute_checkin = getSetting('mute_checkin')
-          if (mute_checkin && mute_checkin == 'checked' && !msg.test) {
-            console.log('checkin', msg)
-          } else {
-            var play_audio = getSetting('play_audio')
-            if (play_audio && play_audio == 'checked' || msg.test) {
-              var myAudio = new Audio();
-              if (msg.reward == "bean") {
-                myAudio.src = "static/audio/beans.ogg";
-              }
-              if (myAudio.src) {
-                myAudio.play();
-              }
-            }
-            sendChromeNotification(new Date().getTime().toString() + '_' + msg.batch, {
-              type: "basic",
-              title: msg.title,
-              message: msg.content,
-              iconUrl: beanIcon
-            })
-          }
+          sendChromeNotification(new Date().getTime().toString() + '_' + msg.batch, {
+            type: "basic",
+            title: msg.title,
+            message: msg.content,
+            iconUrl: beanIcon
+          })
           done({ result: "checkin_notice_handled" })
           break;
         // 运行状态
@@ -490,12 +452,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             state: "alive",
             type: msg.mode || task.type[0]
           })
-          // 如果任务周期小于10小时，且不是计划任务，则安排下一次运行
-          if (mapFrequency[task.frequency] < 600 && !task.schedule) {
-            chromeAlarms.create('runJob_' + task.id, {
-              delayInMinutes: mapFrequency[task.frequency]
-            })
-          }
           done({
             result: true
           })
@@ -537,18 +493,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await updateOrders();
           done({ result: "orders_updated" })
           break;
-        // 查询价格历史
-        case 'getPriceChart':
-          await new Promise(resolve => setTimeout(resolve, 50));
-          await getPriceChart(msg.sku, msg.days, originalSender);
-          done({ result: "price_chart_requested" })
-          break;
         // 查询消息列表
         case 'getMessages':
           await new Promise(resolve => setTimeout(resolve, 50));
           let messages = await updateMessages();
           saveSetting('lastOpenPopupAt', DateTime.local().toISO())
           done({ result: "messages_updated", messages: messages })
+          break;
+        case 'deleteMessage':
+          if (!msg.messageId) {
+            done({ result: "failed", message: "缺少通知记录 ID" })
+            break;
+          }
+          let remainingMessages = await deleteMessage(msg.messageId)
+          done({ result: "deleted", messages: remainingMessages })
           break;
         case 'clearUnread':
           updateUnreadCount(-999)
@@ -636,7 +594,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // Functions
 
 function saveJobStack(jobStack) {
-  jobStack = _.uniq(jobStack)
+  jobStack = Array.from(new Set(jobStack))
   localStorage.setItem('jobStack', JSON.stringify(jobStack));
 }
 
@@ -653,31 +611,27 @@ function findTasksByLocation(location) {
 }
 
 function scheduleJob(task) {
-  let hour = DateTime.local().hour;
-  for (var i = 0, len = task.schedule.length; i < len; i++) {
-    let scheduledHour = task.schedule[i]
-    if (scheduledHour > hour) {
-      let scheduledTime = DateTime.local().set({
-        hour: scheduledHour,
-        minute: rand(2) - 1,
-        second: rand(55)
-      }).valueOf()
-      chromeAlarms.create('runScheduleJob_' + task.id, {
-        when: scheduledTime
-      })
-      log('background', "schedule job created", {
-        job: task,
-        time: scheduledHour,
-        when: scheduledTime
-      })
-      break;
-    }
-  }
+  if (!task || !task.schedule) return
+  let now = DateTime.local()
+  let scheduledTime = now.set({
+    hour: task.schedule.hour,
+    minute: task.schedule.minute,
+    second: 0,
+    millisecond: 0
+  })
+  if (scheduledTime <= now) scheduledTime = scheduledTime.plus({ days: 1 })
+  chromeAlarms.create('liteDaily_' + task.id, {
+    when: scheduledTime.valueOf()
+  })
+  log('background', "fixed daily job created", {
+    job: task.id,
+    time: scheduledTime.toISO()
+  })
 }
 
 function pushJob(task, jobStack) {
   if (task.schedule) {
-    chromeAlarms.get('runScheduleJob_' + task.id, function (alarm) {
+    chromeAlarms.get('liteDaily_' + task.id, function (alarm) {
       if (!alarm || alarm.scheduledTime < Date.now()) {
         return scheduleJob(task)
       } else {
@@ -696,6 +650,10 @@ function findJobs(platform) {
   let taskList = getTasks(platform)
 
   taskList.forEach(function (task) {
+    if (task.schedule) {
+      pushJob(task, jobStack)
+      return
+    }
     if (task.suspended || task.deprecated || task.pause) {
       return console.log(task.title, '任务已暂停', task)
     }
@@ -749,6 +707,15 @@ async function runJob(taskId, force = false) {
   }
   let task = getTask(taskId)
 
+  if (
+    !force &&
+    task.schedule &&
+    task.last_run_at &&
+    DateTime.local().hasSame(DateTime.fromMillis(task.last_run_at), 'day')
+  ) {
+    return log('job', task, '今日固定任务已运行')
+  }
+
   // 如果任务已暂停
   if (task.pause && !force) {
     return log('job', task, '已被暂停')
@@ -765,10 +732,6 @@ async function runJob(taskId, force = false) {
   // 开始运行任务
   if (task.frequency != 'never' || force) {
     log('background', "run", task)
-    currentTask = task
-    setTimeout(() => {
-      currentTask = null
-    }, 3 * 60 * 1000);
     localStorage.setItem(`task-started-at:${task.id}`, Date.now())
     await addTaskLog(task)
     if (task.mode == 'tab') {
@@ -796,10 +759,14 @@ function calculateAccumulatedBeanGains(beanBalanceHistory) {
 
 async function recordBeanCheckinPageResult(task, payload) {
   if (!task || task.id != '11') return { status: 'failed', content: '未找到每日京豆签到任务' }
-  let status = payload.status == 'success' ? 'success' : 'failed'
+  const parseBeanBalance = (rawValue) => {
+    if (rawValue === null || typeof rawValue == 'undefined' || rawValue === '') return null
+    const parsedValue = Number(rawValue)
+    return Number.isFinite(parsedValue) && parsedValue >= 0 ? parsedValue : null
+  }
   let value = null
-  let balance = Number(payload.balance) >= 0 ? Number(payload.balance) : null
-  let beforeBalance = Number(payload.beforeBalance) >= 0 ? Number(payload.beforeBalance) : null
+  let balance = parseBeanBalance(payload.balance)
+  let status = payload.status == 'success' && balance !== null ? 'success' : 'failed'
   let now = DateTime.local()
   let today = now.toISODate()
   let yesterday = now.minus({ days: 1 }).toISODate()
@@ -827,15 +794,18 @@ async function recordBeanCheckinPageResult(task, payload) {
     value = balance - yesterdayBalance
   }
   let accumulatedValue = calculateAccumulatedBeanGains(beanBalanceHistory)
-  let content = payload.content || (status == 'success' ? '每日京豆签到成功' : '我的京豆页面未返回签到结果')
-  let notificationTitle = status == 'success'
-    ? `${now.toFormat('yyyy.MM.dd')}京豆签到-已累计获取${accumulatedValue}豆`
-    : '每日京豆签到未完成'
+  let content = payload.content || '我的京豆页面未返回签到结果'
+  if (payload.status == 'success' && balance === null) {
+    content = '签到已完成，但未读取到当前京豆余额，请稍后手动刷新'
+  }
+  let notificationTitle = '每日京豆签到未完成'
   if (status == 'success') {
+    const valueText = value !== null ? value : '--'
+    notificationTitle = `${now.toFormat('MM.dd')}签到${valueText}京豆-已累计获取${accumulatedValue}京豆，当前京豆总计${balance}`
     let yesterdayText = yesterdayBalance !== null ? `昨日余额${yesterdayBalance}京豆` : '昨日余额未记录'
     let todayText = balance !== null ? `今日余额${balance}京豆` : '今日余额未获取'
-    let valueText = yesterdayBalance !== null && balance !== null ? `今日获取京豆${value}` : '今日获取京豆暂无法计算'
-    content = `${yesterdayText}，${todayText}，${valueText}`
+    let gainedText = yesterdayBalance !== null && balance !== null ? `今日获取京豆${value}` : '今日获取京豆暂无法计算'
+    content = `${yesterdayText}，${todayText}，${gainedText}`
   }
 
   if (status == 'success') {
@@ -844,7 +814,6 @@ async function recordBeanCheckinPageResult(task, payload) {
       time: now.toISO(),
       value: value !== null ? `${value}京豆` : null,
       accumulatedValue: `${accumulatedValue}豆`,
-      beforeBalance: beforeBalance !== null ? `${beforeBalance}京豆` : null,
       yesterdayBalance: yesterdayBalance !== null ? `${yesterdayBalance}京豆` : null,
       balance: balance !== null ? `${balance}京豆` : null
     }))
@@ -859,15 +828,15 @@ async function recordBeanCheckinPageResult(task, payload) {
     unit: '京豆',
     value: value,
     accumulatedValue: accumulatedValue,
-    beforeBalance: beforeBalance,
     yesterdayBalance: yesterdayBalance,
     balance: balance,
+    date: today,
     status: status,
     title: notificationTitle,
     content: content,
     timestamp: Date.now()
   })
-  if (savedMessage.created) updateUnreadCount(1)
+  if (savedMessage.created && status == 'failed') updateUnreadCount(1)
   await findAndUpdateTaskResult(task.id, {
     action: 'checkin_notice',
     title: status == 'success' ? notificationTitle : '签到失败',
@@ -876,7 +845,7 @@ async function recordBeanCheckinPageResult(task, payload) {
     timestamp: Date.now()
   })
   await updateMessages()
-  if (status == 'failed' || getSetting('mute_checkin') != 'checked') {
+  if (status == 'failed') {
     sendChromeNotification(`bean-checkin_${now.toISODate()}`, {
       type: 'basic',
       title: notificationTitle,
@@ -884,41 +853,7 @@ async function recordBeanCheckinPageResult(task, payload) {
       iconUrl: beanIcon
     })
   }
-  return { status, value, accumulatedValue, content }
-}
-
-async function recordTaskRunResult(task, payload) {
-  if (!task) return { status: 'failed', content: '未找到任务' }
-  let status = payload.status == 'success' ? 'success' : 'failed'
-  let content = payload.content || (status == 'success' ? `${task.title}运行完成` : `${task.title}运行失败`)
-  let startedAt = Number(localStorage.getItem(`task-started-at:${task.id}`) || Date.now())
-  let savedMessage = await newMessage(`task-run:${task.id}:${startedAt}`, {
-    taskId: task.id,
-    type: task.id == '32' ? 'cartCheckResult' : 'notice',
-    batch: `task-${task.id}-run`,
-    status: status,
-    title: status == 'success' ? `${task.title}检查完成` : `${task.title}检查未完成`,
-    content: content,
-    timestamp: Date.now()
-  })
-  if (savedMessage.created) updateUnreadCount(1)
-  await findAndUpdateTaskResult(task.id, {
-    action: 'taskRunResult',
-    title: status == 'success' ? '检查完成' : '检查失败',
-    content: content,
-    status: status,
-    timestamp: Date.now()
-  })
-  await updateMessages()
-  if (status == 'failed') {
-    sendChromeNotification(`task-run-failed_${task.id}_${startedAt}`, {
-      type: 'basic',
-      title: `${task.title}检查未完成`,
-      message: content,
-      iconUrl: task.id == '32' ? moneyIcon : beanIcon
-    })
-  }
-  return { status, content }
+  return { status, value, accumulatedValue, balance, content }
 }
 
 function savePrice(price) {
@@ -1017,27 +952,11 @@ async function verifyTaskResult(taskId) {
     })
     return
   }
-  if (task.id == '32') {
-    let startedAt = Number(localStorage.getItem('task-started-at:32') || Date.now())
-    let cachedMessages = getSetting('jjb_messages', [])
-    let hasResult = cachedMessages.some(message => (
-      message.taskId == '32' &&
-      message.batch == 'task-32-run' &&
-      message.timestamp >= startedAt
-    ))
-    if (!hasResult) {
-      await recordTaskRunResult(task, {
-        status: 'failed',
-        content: '购物车页面未返回检查结果，请检查京东登录状态后重新运行'
-      })
-    }
-    return
-  }
   if (!task.checkin || task.checked) return
   let today = DateTime.local().toISODate()
   let messageId = `checkin:${task.key}:${today}`
   let cachedMessages = getSetting('jjb_messages', [])
-  if (cachedMessages.some(message => message.id == messageId && message.status == 'success')) return
+  if (cachedMessages.some(message => message.id == messageId)) return
   let savedMessage = await newMessage(messageId, {
     taskId: task.id,
     type: 'checkin_notice',
@@ -1091,17 +1010,17 @@ function removeExpiredLocalStorageItems() {
 }
 
 async function cleanupDeprecatedTasks() {
-  if (getSetting('deprecated-task-cleanup-v1', false)) return
-  const deprecatedTaskIds = new Set(['2', '5', '14', '15', '16', '22', '23'])
+  if (getSetting('lite-v2-deprecated-task-cleanup-v1', false)) return
+  const deprecatedTaskIds = new Set(['2', '5', '14', '15', '16', '22', '23', '32'])
   const keysToRemove = []
   for (let index = 0; index < localStorage.length; index += 1) {
     const key = localStorage.key(index)
     if (
-      /^job(2|5|14|15|16|22|23)(_|$)/.test(key) ||
-      /^task-(2|5|14|15|16|22|23):settings$/.test(key) ||
-      /^task-usage:(2|5|14|15|16|22|23)$/.test(key) ||
-      /^task-started-at:(2|5|14|15|16|22|23)$/.test(key) ||
-      /^temporary:task-messages:(2|5|14|15|16|22|23):/.test(key) ||
+      /^job(2|5|14|15|16|22|23|32)(_|$)/.test(key) ||
+      /^task-(2|5|14|15|16|22|23|32):settings$/.test(key) ||
+      /^task-usage:(2|5|14|15|16|22|23|32)$/.test(key) ||
+      /^task-started-at:(2|5|14|15|16|22|23|32)$/.test(key) ||
+      /^temporary:task-messages:(2|5|14|15|16|22|23|32):/.test(key) ||
       key == 'jjb_checkin_baitiao' || key == 'jjb_checkin_gcmall' || key == 'mute_coupon'
     ) {
       keysToRemove.push(key)
@@ -1119,7 +1038,23 @@ async function cleanupDeprecatedTasks() {
     updateUnreadCount(-cleanupResult.deletedMessages)
   }
   await updateMessages()
-  saveSetting('deprecated-task-cleanup-v1', true)
+  saveSetting('lite-v2-deprecated-task-cleanup-v1', true)
+}
+
+function migrateLiteSchedules() {
+  if (getSetting('lite-v2-fixed-schedule-v1', false)) return
+  ;[
+    'cycleTask',
+    'reload',
+    'runJob_1',
+    'runJob_11',
+    'runJob_32',
+    'runScheduleJob_1',
+    'runScheduleJob_11',
+    'runScheduleJob_32'
+  ].forEach(name => chromeAlarms.clear(name))
+  saveSetting('jobStack', [])
+  saveSetting('lite-v2-fixed-schedule-v1', true)
 }
 
 async function cleanupBeanCheckinDataForBalanceSnapshot() {
@@ -1141,30 +1076,16 @@ async function cleanupBeanCheckinDataForBalanceSnapshot() {
 }
 
 $(document).ready(async function () {
-  currentTask = null
   log('background', "document ready", new Date())
   await cleanupDeprecatedTasks()
   await cleanupBeanCheckinDataForBalanceSnapshot()
-  // 每10分钟运行一次定时任务
-  chromeAlarms.create('cycleTask', {
-    periodInMinutes: 10
-  })
+  migrateLiteSchedules()
 
-  // 每600分钟完全重载
-  chromeAlarms.create('reload', { periodInMinutes: 600 })
-
-  // 载入后马上运行一次任务查找
+  // 确保两个固定的每日任务闹钟存在
   findJobs()
 
   // 载入显示未读数量
   updateUnreadCount()
-
-  // 加载任务参数
-  loadSettingsToLocalStorage('task-parameters')
-  loadSettingsToLocalStorage('action-links')
-
-  // 加载推荐设置
-  loadRecommendSettingsToLocalStorage()
 
   // 移除临时缓存项（只在20点～8点运行）
   if (new Date().getHours() > 20 || new Date().getHours() < 8) {
@@ -1266,7 +1187,7 @@ function resetIcon() {
         text: ""
       });
       chromeAction.setTitle({
-        title: "京价保"
+        title: "京保保Lite"
       })
     }
   })
@@ -1359,7 +1280,6 @@ function updateIcon() {
 }
 
 function saveLoginState(loginState) {
-  let previousState = getLoginState()
   localStorage.setItem('jjb_login-state_' + loginState.type, JSON.stringify({
     time: new Date(),
     message: loginState.content || loginState.message,
@@ -1369,17 +1289,7 @@ function saveLoginState(loginState) {
     action: "loginState_updated",
     data: loginState
   });
-  if (previousState[loginState.type].state != 'alive' && loginState.state == "alive") {
-    setTimeout(() => {
-      log('background', "login alive run job 1")
-      if (!currentTask || currentTask.id != '1') {
-        runJob('1')
-      }
-    }, 15000);
-    setTimeout(() => {
-      findJobs(loginState.type)
-    }, 30000);
-  }
+  if (loginState.state == "alive") findJobs(loginState.type)
 }
 
 function sendChromeNotification(id, content) {
@@ -1394,35 +1304,13 @@ function sendChromeNotification(id, content) {
 }
 
 function getPriceProtectionSetting() {
-  let pro_min = getSetting('price_pro_min', 0.1);
   let is_plus = (getSetting('is_plus') ? getSetting('is_plus') == 'checked' : false) || (getSetting('jjb_plus') == 'Y')
-  let prompt_only = getSetting('prompt_only') ? getSetting('prompt_only') == 'checked' : false
-  let suspendedApplyIds = getSetting("suspendedApplyIds", []);
   return {
-    pro_min,
-    prompt_only,
+    pro_min: 0.1,
+    prompt_only: false,
     is_plus,
-    suspendedApplyIds
+    suspendedApplyIds: []
   }
-}
-
-function reportPrice(priceInfo) {
-}
-
-function reportPromotions(promInfo) {
-}
-
-function loadSettingsToLocalStorage(key) {
-}
-
-function loadRecommendSettingsToLocalStorage() {
-}
-
-function getPriceChart(sku, days = 30, sender) {
-  chromeTabs.sendMessage(sender.tab.id, {
-    type: "priceChart",
-    error: "Price chart service disabled"
-  });
 }
 
 Logline.keep(3);
