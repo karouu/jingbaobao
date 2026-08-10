@@ -72,8 +72,7 @@ const tasks = [
     description: "在购物车商品发生降价时提醒（将商品加入购物放几天京东有机会会定向降价）",
     mode: 'tab',
     location: {
-      host: ['cart.jd.com'],
-      pathname: ['/']
+      host: ['cart.jd.com']
     },
     type: ['pc'],
     frequencyOption: ['2h', '5h', 'daily', 'never'],

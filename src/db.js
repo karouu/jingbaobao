@@ -120,12 +120,21 @@ async function cleanupDeprecatedTaskData() {
   const deprecatedTaskIds = new Set(['2', '5', '14', '15', '16', '22', '23'])
   const deprecatedTypes = new Set(['coupon', 'couponReceived', 'goldCoinReceived', 'beanReceived'])
   const deprecatedBatches = new Set(['baitiao', 'gcmall'])
-  await db.messages.filter(message => (
+  const deletedMessages = await db.messages.filter(message => (
     deprecatedTaskIds.has(String(message.taskId)) ||
     deprecatedTypes.has(message.type) ||
     deprecatedBatches.has(message.batch)
   )).delete()
-  await db.taskLogs.filter(log => deprecatedTaskIds.has(String(log.taskId))).delete()
+  const deletedTaskLogs = await db.taskLogs.filter(log => deprecatedTaskIds.has(String(log.taskId))).delete()
+  return { deletedMessages, deletedTaskLogs }
+}
+
+async function cleanupBeanCheckinMessages() {
+  return await db.messages.filter(message => (
+    String(message.taskId) == '11' ||
+    message.batch == 'bean' ||
+    String(message.id || '').indexOf('checkin:bean:') == 0
+  )).delete()
 }
 
 async function getTodayMessagesByTaskId(taskId) {
@@ -214,6 +223,7 @@ export {
   updateOrders,
   newMessage,
   updateMessages,
+  cleanupBeanCheckinMessages,
   cleanupDeprecatedTaskData,
   addTaskLog,
   getTaskLog,

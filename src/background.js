@@ -6,7 +6,7 @@ import { priceProUrl, mapFrequency, getTask, getTasks } from './tasks'
 import { rand, getSetting, saveSetting, macId } from './utils'
 import { getLoginState } from './account'
 
-import { findGood, findOrder, updateOrders, newMessage, updateMessages, cleanupDeprecatedTaskData, addTaskLog, findAndUpdateTaskResult } from './db'
+import { findGood, findOrder, updateOrders, newMessage, updateMessages, cleanupBeanCheckinMessages, cleanupDeprecatedTaskData, addTaskLog, findAndUpdateTaskResult } from './db'
 
 Logline.using(Logline.PROTOCOL.INDEXEDDB)
 
@@ -420,6 +420,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             result: "success"
           })
           break;
+        case 'notice':
+          if (!msg.silent) {
+            const noticeMessage = typeof msg.content == 'string'
+              ? msg.content
+              : (msg.content && msg.content.priceCut
+                ? `${msg.content.product && msg.content.product.name ? msg.content.product.name + ' ' : ''}${msg.content.priceCut}`
+                : msg.title)
+            sendChromeNotification(new Date().getTime().toString() + '_' + (msg.type || msg.batch || 'notice'), {
+              type: "basic",
+              title: msg.title || "京价保通知",
+              message: noticeMessage || "有新的任务通知",
+              iconUrl: msg.type == 'priceCut' ? moneyIcon : beanIcon
+            })
+          }
+          done({ result: "notice_sent" })
+          break;
         case 'priceProtectionNotice':
           var play_audio = getSetting('play_audio')
           var hide_good = getSetting('hide_good')
@@ -763,45 +779,73 @@ async function runJob(taskId, force = false) {
   }
 }
 
+function calculateAccumulatedBeanGains(beanBalanceHistory) {
+  return Object.keys(beanBalanceHistory).sort().reduce((total, date) => {
+    const currentDate = DateTime.fromISO(date)
+    const currentBalance = Number(beanBalanceHistory[date] && beanBalanceHistory[date].balance)
+    const previousDate = currentDate.minus({ days: 1 }).toISODate()
+    const previousBalance = Number(beanBalanceHistory[previousDate] && beanBalanceHistory[previousDate].balance)
+    if (
+      !currentDate.isValid ||
+      !Number.isFinite(currentBalance) || currentBalance < 0 ||
+      !Number.isFinite(previousBalance) || previousBalance < 0
+    ) return total
+    return total + currentBalance - previousBalance
+  }, 0)
+}
+
 async function recordBeanCheckinPageResult(task, payload) {
   if (!task || task.id != '11') return { status: 'failed', content: '未找到每日京豆签到任务' }
   let status = payload.status == 'success' ? 'success' : 'failed'
-  let value = Number(payload.value) > 0 ? Number(payload.value) : null
+  let value = null
   let balance = Number(payload.balance) >= 0 ? Number(payload.balance) : null
   let beforeBalance = Number(payload.beforeBalance) >= 0 ? Number(payload.beforeBalance) : null
-  let previousRecord = getSetting('jjb_checkin_bean', null)
-  let valueFromPreviousRecord = false
-  if (beforeBalance === null && previousRecord && previousRecord.date == DateTime.local().toISODate()) {
-    const beforeBalanceMatch = String(previousRecord.beforeBalance || '').match(/[0-9]+/)
-    beforeBalance = beforeBalanceMatch ? Number(beforeBalanceMatch[0]) : null
+  let now = DateTime.local()
+  let today = now.toISODate()
+  let yesterday = now.minus({ days: 1 }).toISODate()
+  let beanBalanceHistory = getSetting('jjb_bean_balance_history', {})
+  if (!beanBalanceHistory || Array.isArray(beanBalanceHistory) || typeof beanBalanceHistory != 'object') {
+    beanBalanceHistory = {}
   }
-  if (!value && previousRecord && previousRecord.date == DateTime.local().toISODate()) {
-    value = Number(String(previousRecord.value || '').replace(/[^0-9]/g, '')) || null
-    valueFromPreviousRecord = !!value
+  let yesterdayBalance = beanBalanceHistory[yesterday] && Number(beanBalanceHistory[yesterday].balance) >= 0
+    ? Number(beanBalanceHistory[yesterday].balance)
+    : null
+  if (status == 'success' && balance !== null) {
+    beanBalanceHistory[today] = {
+      date: today,
+      time: now.toISO(),
+      balance: balance
+    }
+    Object.keys(beanBalanceHistory).forEach(date => {
+      if (DateTime.fromISO(date).isValid && DateTime.fromISO(date) < now.minus({ days: 90 })) {
+        delete beanBalanceHistory[date]
+      }
+    })
+    saveSetting('jjb_bean_balance_history', beanBalanceHistory)
   }
-  if (balance === null && previousRecord && previousRecord.date == DateTime.local().toISODate()) {
-    const balanceMatch = String(previousRecord.balance || '').match(/[0-9]+/)
-    balance = balanceMatch ? Number(balanceMatch[0]) : null
+  if (yesterdayBalance !== null && balance !== null) {
+    value = balance - yesterdayBalance
   }
-  if (beforeBalance !== null && balance !== null && balance >= beforeBalance) {
-    value = balance - beforeBalance
-    valueFromPreviousRecord = false
-  }
+  let accumulatedValue = calculateAccumulatedBeanGains(beanBalanceHistory)
   let content = payload.content || (status == 'success' ? '每日京豆签到成功' : '我的京豆页面未返回签到结果')
+  let notificationTitle = status == 'success'
+    ? `${now.toFormat('yyyy.MM.dd')}京豆签到-已累计获取${accumulatedValue}豆`
+    : '每日京豆签到未完成'
   if (status == 'success') {
-    let beforeText = beforeBalance !== null ? `签到前${beforeBalance}京豆` : '签到前余额未获取'
-    let afterText = balance !== null ? `签到后${balance}京豆` : '签到后余额未获取'
-    let receivedText = value !== null ? `${valueFromPreviousRecord ? '今日已领取' : '本次领取'}${value}京豆` : '领取数量未从页面获取'
-    content = `${beforeText}，${afterText}，${receivedText}`
+    let yesterdayText = yesterdayBalance !== null ? `昨日余额${yesterdayBalance}京豆` : '昨日余额未记录'
+    let todayText = balance !== null ? `今日余额${balance}京豆` : '今日余额未获取'
+    let valueText = yesterdayBalance !== null && balance !== null ? `今日获取京豆${value}` : '今日获取京豆暂无法计算'
+    content = `${yesterdayText}，${todayText}，${valueText}`
   }
 
-  let now = DateTime.local()
   if (status == 'success') {
     localStorage.setItem('jjb_checkin_bean', JSON.stringify({
       date: now.toISODate(),
       time: now.toISO(),
-      value: value ? `${value}京豆` : null,
+      value: value !== null ? `${value}京豆` : null,
+      accumulatedValue: `${accumulatedValue}豆`,
       beforeBalance: beforeBalance !== null ? `${beforeBalance}京豆` : null,
+      yesterdayBalance: yesterdayBalance !== null ? `${yesterdayBalance}京豆` : null,
       balance: balance !== null ? `${balance}京豆` : null
     }))
   }
@@ -814,17 +858,19 @@ async function recordBeanCheckinPageResult(task, payload) {
     reward: status == 'success' ? 'bean' : null,
     unit: '京豆',
     value: value,
+    accumulatedValue: accumulatedValue,
     beforeBalance: beforeBalance,
+    yesterdayBalance: yesterdayBalance,
     balance: balance,
     status: status,
-    title: status == 'success' ? '每日京豆签到完成' : '每日京豆签到未完成',
+    title: notificationTitle,
     content: content,
     timestamp: Date.now()
   })
   if (savedMessage.created) updateUnreadCount(1)
   await findAndUpdateTaskResult(task.id, {
     action: 'checkin_notice',
-    title: status == 'success' ? '签到成功' : '签到失败',
+    title: status == 'success' ? notificationTitle : '签到失败',
     content: content,
     status: status,
     timestamp: Date.now()
@@ -833,12 +879,12 @@ async function recordBeanCheckinPageResult(task, payload) {
   if (status == 'failed' || getSetting('mute_checkin') != 'checked') {
     sendChromeNotification(`bean-checkin_${now.toISODate()}`, {
       type: 'basic',
-      title: status == 'success' ? '每日京豆签到完成' : '每日京豆签到未完成',
+      title: notificationTitle,
       message: content,
       iconUrl: beanIcon
     })
   }
-  return { status, value, content }
+  return { status, value, accumulatedValue, content }
 }
 
 async function recordTaskRunResult(task, payload) {
@@ -848,7 +894,7 @@ async function recordTaskRunResult(task, payload) {
   let startedAt = Number(localStorage.getItem(`task-started-at:${task.id}`) || Date.now())
   let savedMessage = await newMessage(`task-run:${task.id}:${startedAt}`, {
     taskId: task.id,
-    type: 'notice',
+    type: task.id == '32' ? 'cartCheckResult' : 'notice',
     batch: `task-${task.id}-run`,
     status: status,
     title: status == 'success' ? `${task.title}检查完成` : `${task.title}检查未完成`,
@@ -895,8 +941,8 @@ function resetIframe(domId) {
   if (existing) existing.remove();
   const iframe = document.createElement('iframe');
   iframe.id = domId;
-  iframe.width = "400 px";
-  iframe.height = "600 px";
+  iframe.width = "400";
+  iframe.height = "600";
   iframe.src = "";
   document.body.appendChild(iframe);
 }
@@ -1068,15 +1114,37 @@ async function cleanupDeprecatedTasks() {
   const storedTaskParameters = getSetting('task-parameters', [])
   const taskParameters = (Array.isArray(storedTaskParameters) ? storedTaskParameters : []).filter(task => !deprecatedTaskIds.has(String(task.id)))
   saveSetting('task-parameters', taskParameters)
-  await cleanupDeprecatedTaskData()
+  const cleanupResult = await cleanupDeprecatedTaskData()
+  if (cleanupResult && cleanupResult.deletedMessages) {
+    updateUnreadCount(-cleanupResult.deletedMessages)
+  }
   await updateMessages()
   saveSetting('deprecated-task-cleanup-v1', true)
+}
+
+async function cleanupBeanCheckinDataForBalanceSnapshot() {
+  if (getSetting('bean-checkin-balance-snapshot-reset-v1', false)) return
+  const deletedMessages = await cleanupBeanCheckinMessages()
+  localStorage.removeItem('jjb_checkin_bean')
+  localStorage.removeItem('jjb_bean_balance_history')
+  const keysToRemove = []
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index)
+    if (/^temporary:task-messages:11:/.test(key)) {
+      keysToRemove.push(key)
+    }
+  }
+  keysToRemove.forEach(key => localStorage.removeItem(key))
+  if (deletedMessages) updateUnreadCount(-deletedMessages)
+  await updateMessages()
+  saveSetting('bean-checkin-balance-snapshot-reset-v1', true)
 }
 
 $(document).ready(async function () {
   currentTask = null
   log('background', "document ready", new Date())
   await cleanupDeprecatedTasks()
+  await cleanupBeanCheckinDataForBalanceSnapshot()
   // 每10分钟运行一次定时任务
   chromeAlarms.create('cycleTask', {
     periodInMinutes: 10

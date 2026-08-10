@@ -682,6 +682,34 @@ function priceCutNotice(task) {
   runStatus(task)
   let attempts = 0
   let finished = false
+  const getCartItems = function () {
+    const selector = [
+      '.item-list .item-item',
+      '.cart-tbody .item-item',
+      '.cart-item',
+      '[class*="cart-item-"]',
+      '[class*="CartItem"]',
+      '[data-sku]',
+      '[data-skuid]'
+    ].join(',')
+    const seen = new Set()
+    return $(selector).toArray().filter((node) => {
+      const item = $(node)
+      const text = (item.text() || '').replace(/\s+/g, '')
+      const sku = item.attr('skuId') || item.attr('data-sku') || item.attr('data-skuid') || extractSkuFromUrl(item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').first().attr('href'))
+      const key = sku || item.attr('id') || text.slice(0, 80)
+      if (!key || seen.has(key)) return false
+      if (!sku && text.indexOf('降价') < 0 && item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').length < 1) return false
+      seen.add(key)
+      return text.length > 0
+    })
+  }
+  const getPriceCutText = function (item) {
+    const candidate = item.find('.pro-tiny-tip, [class*="reduce"], [class*="discount"], [class*="cut"], [class*="decrease"]').toArray().map((node) => normalizeText($(node).text())).find(text => text.indexOf('降价') > -1)
+    if (candidate) return candidate
+    const match = normalizeText(item.text()).match(/[^，。；;、\s]*降价[^，。；;、\s]*/)
+    return match ? match[0] : '商品价格已降低'
+  }
   const reportResult = function (status, content) {
     if (finished) return
     finished = true
@@ -695,11 +723,11 @@ function priceCutNotice(task) {
     if (finished) return
     attempts += 1
     const pageText = ($('body').text() || '').replace(/\s+/g, '')
-    if (/(请登录|账号登录|登录后同步)/.test(pageText)) {
+    const items = $(getCartItems())
+    if (items.length < 1 && /(请登录|账号登录|登录后同步)/.test(pageText)) {
       reportResult('failed', '购物车页面未登录，请登录京东后重新运行任务')
       return
     }
-    const items = $('.item-list .item-item, .cart-item, [class*="cart-item-"]')
     const cartReady = items.length > 0 || /(购物车空空如也|购物车还是空的|暂无商品)/.test(pageText)
     if (cartReady) {
       let priceCutCount = 0
@@ -708,14 +736,15 @@ function priceCutNotice(task) {
         const item = $(this)
         const itemText = (item.text() || '').replace(/\s+/g, '')
         if (itemText.indexOf('降价') < 0) return
-        const sku = item.attr('skuId') || item.attr('data-sku') || item.attr('data-skuid')
-        const productName = item.find('.p-name, [class*="name"]').first().text().trim()
+        const itemLink = item.find('a[href*="item.jd.com"], a[href*="item.m.jd.com"]').first()
+        const sku = item.attr('skuId') || item.attr('data-sku') || item.attr('data-skuid') || extractSkuFromUrl(itemLink.attr('href'))
+        const productName = normalizeText(item.find('.p-name a, .p-name, [class*="name"]').first().text()) || normalizeText(itemLink.text())
         const productKey = sku || item.attr('id') || productName
         if (!productKey || reportedKeys.has(productKey)) return
         reportedKeys.add(productKey)
-        const priceCut = item.find('.pro-tiny-tip, [class*="reduce"], [class*="discount"]').first().text().trim() || '商品价格已降低'
-        const productPrice = item.find('.p-price strong, [class*="price"] strong').first().text().trim()
-        const productImg = item.find('.p-img img, img').first().attr('src')
+        const priceCut = getPriceCutText(item)
+        const productPrice = normalizeText(item.find('.p-price strong, .p-price, [class*="price"] strong, [class*="price"]').first().text())
+        const productImg = item.find('.p-img img, img').first().attr('src') || item.find('.p-img img, img').first().attr('data-lazy-img')
         const lastPriceCut = localStorage.getItem('jjb-cart-price-cut:' + productKey)
         if (lastPriceCut == priceCut) return
         localStorage.setItem('jjb-cart-price-cut:' + productKey, priceCut)
@@ -725,11 +754,12 @@ function priceCutNotice(task) {
           type: 'priceCut',
           task: task,
           log: true,
+          status: 'success',
           title: '发现购物车商品降价',
           content: {
             product: { img: productImg, name: productName, sku: sku },
             priceCut: priceCut,
-            newPrice: productPrice
+            newPrice: productPrice || '请打开购物车查看'
           }
         })
       })
@@ -1266,7 +1296,7 @@ function beanCheckin(task) {
     if (currentNode.length) {
       const currentClass = String(currentNode.attr('class') || '')
       if (/(no-sign|nosign|un-sign|unsigned|continuity-no-sign)/i.test(currentClass)) return false
-      if (/(sign-in|signed|finish|complete|done|success)/i.test(currentClass)) return true
+      if (/(continuity-sign|has-sign|already-sign|sign-in|signed|finish|complete|done|success)/i.test(currentClass)) return true
     }
     return /(今日已签到|已签到|已领取|明天再来)/.test(normalizeText(signRoot.text()))
   }
@@ -1288,10 +1318,18 @@ function beanCheckin(task) {
     try {
       node.scrollIntoView({ block: 'center', inline: 'center' })
     } catch (error) { }
-    simulateClick(button, true)
     try {
+      const eventOptions = { bubbles: true, cancelable: true, view: window }
+      ;['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function (eventType) {
+        const EventConstructor = eventType.indexOf('pointer') == 0 && window.PointerEvent
+          ? window.PointerEvent
+          : window.MouseEvent
+        node.dispatchEvent(new EventConstructor(eventType, eventOptions))
+      })
       node.click()
-    } catch (error) { }
+    } catch (error) {
+      simulateClick(button, true)
+    }
   }
   const reportResult = function (status, content, value, balance, beforeBalance) {
     if (finished) return
@@ -1367,7 +1405,7 @@ function beanCheckin(task) {
       if (clicked) {
         reportSuccess('今日京豆签到已完成', null, true)
       } else {
-        reportResult('success', '今日京豆签到已完成', null, balance)
+        reportResult('success', '今日京豆签到已完成', null, balance, balance)
       }
       return
     }
@@ -1377,6 +1415,7 @@ function beanCheckin(task) {
     }
     const button = findCheckinButton()
     if (button.length && !clicked) {
+      if (initialBeanBalance === null) initialBeanBalance = getBeanBalance()
       clicked = true
       lastPageMarker = button.closest('#mybean-sign, #bean-sign-component, .mybean-card').length > 0
         ? '已找到京豆签到SDK图片按钮'
