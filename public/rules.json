@@ -20,10 +20,9 @@
             ]
         },
         "condition": {
-            "urlFilter": "*",
-            "domains": [
-                "jd.com",
-                "jd.hk"
+            "urlFilter": "||item.m.jd.com/",
+            "requestDomains": [
+                "item.m.jd.com"
             ],
             "resourceTypes": [
                 "sub_frame"

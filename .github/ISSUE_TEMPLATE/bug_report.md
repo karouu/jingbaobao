@@ -37,7 +37,7 @@ If applicable, add screenshots to help explain your problem.
  - Browser [e.g. chrome, safari]
  - Version [e.g. 22]
 
-你的操作系统、浏览器版本、京价保版本
+你的操作系统、Chrome版本、京保保Lite版本
 
 
 **Additional context**

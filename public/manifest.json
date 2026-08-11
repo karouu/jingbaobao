@@ -3,7 +3,7 @@
   "name": "京保保Lite",
   "short_name": "京保保Lite",
   "description": "每天固定完成京豆签到，并刷新最近订单、检查价差与申请价保",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "background": {
     "service_worker": "static/service_worker.js"
   },
@@ -18,9 +18,7 @@
         "https://pcsitepp-fm.jd.com/*",
         "https://msitepp-fm.jd.com/*",
         "https://item.m.jd.com/*",
-        "https://order.jd.com/*",
-        "https://home.jd.com/*",
-        "https://passport.jd.com/*"
+        "https://order.jd.com/*"
       ],
       "js": [
         "static/jquery.min.js",
@@ -40,17 +38,14 @@
     "contextMenus",
     "notifications",
     "declarativeNetRequest",
-    "offscreen",
-    "storage"
+    "offscreen"
   ],
   "host_permissions": [
     "https://bean.jd.com/*",
     "https://pcsitepp-fm.jd.com/*",
     "https://msitepp-fm.jd.com/*",
     "https://item.m.jd.com/*",
-    "https://order.jd.com/*",
-    "https://home.jd.com/*",
-    "https://passport.jd.com/*"
+    "https://order.jd.com/*"
   ],
   "declarative_net_request": {
     "rule_resources": [

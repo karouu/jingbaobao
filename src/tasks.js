@@ -1,199 +1,59 @@
-import { DateTime } from 'luxon'
-import { getLoginState } from './account'
-import { getSetting, readableTime } from './utils'
-import { getTaskUsageImmediately, getTodayMessagesByTaskIdImmediately } from './db'
-
-const priceProUrl = "https://msitepp-fm.jd.com/rest/priceprophone/priceProPhoneMenu"
-const liteSchedule = {
-  beanCheckin: {
-    hour: 9,
-    minute: 0
-  },
-  orders: {
-    hour: 10,
-    minute: 0
-  }
-}
-const frequencyOptionText = {
-  '2h': "每2小时",
-  '5h': "每5小时",
-  'daily': "每天",
-  'never': "从不"
-}
-const mapFrequency = {
-  '2h': 2 * 60,
-  '5h': 5 * 60,
-  'daily': 24 * 60,
-  'never': 99999
-}
-
-const tasks = [
+const TASK_DEFINITIONS = [
   {
     id: '1',
-    src: {
-      pc: "https://pcsitepp-fm.jd.com/rest/pricepro/priceapply"
-    },
+    key: 'orders',
     title: '最近订单与价保',
-    description: "每天固定刷新京东系统尚在价保有效期内的最近订单并检查价差",
-    mode: 'tab',
-    type: ['pc'],
-    frequencyOption: ['daily'],
-    frequency: 'daily',
-    schedule: liteSchedule.orders,
-    location: {
-      host: ['pcsitepp-fm.jd.com', 'msitepp-fm.jd.com']
-    },
-    rateLimit: {
-      weekly: 55,
-      daily: 10,
-      hour: 2
-    }
+    url: 'https://pcsitepp-fm.jd.com/rest/pricepro/priceapply',
+    schedule: { hour: 10, minute: 0 },
+    matches: [
+      { host: 'pcsitepp-fm.jd.com' },
+      { host: 'msitepp-fm.jd.com' }
+    ]
   },
   {
     id: '11',
-    src: {
-      pc: 'https://bean.jd.com/myJingBean/list',
-    },
-    title: '每日京豆签到',
-    description: '打开我的京豆页面，每日签到领取京豆',
     key: 'bean',
-    checkin: true,
-    mode: 'tab',
-    type: ['pc'],
-    frequencyOption: ['daily'],
-    frequency: 'daily',
-    schedule: liteSchedule.beanCheckin,
-    location: {
-      host: ['bean.jd.com'],
-      pathname: ['/myJingBean/list']
-    },
-    rateLimit: {
-      weekly: 14,
-      daily: 6,
-      hour: 4
-    }
-  },
+    title: '每日京豆签到',
+    url: 'https://bean.jd.com/myJingBean/list',
+    schedule: { hour: 9, minute: 0 },
+    matches: [
+      { host: 'bean.jd.com', pathname: '/myJingBean/list' }
+    ]
+  }
 ]
 
-// 根据登录状态选择任务模式
-let findTaskPlatform = function (task) {
-  if (!task || !Array.isArray(task.type)) return null
-  let loginState = getLoginState()
-
-  return task.type.find((platform) => loginState[platform].state == 'alive')
-}
-
-let getTask = function (taskId, currentPlatform) {
-  let definedTask = tasks.find(t => t.id == taskId.toString())
-  if (!definedTask) {
+function getTask(taskId) {
+  const definition = TASK_DEFINITIONS.find(task => task.id === String(taskId))
+  if (!definition) {
     return {
-      id: taskId ? taskId.toString() : null,
-      title: '未知任务',
+      id: taskId == null ? null : String(taskId),
       unavailable: true,
-      suspended: true,
-      pause: true,
-      pause_description: '任务不存在或已移除'
-    }
-  }
-  let task = Object.assign({}, {
-    rateLimit: {
-      weekly: 21,
-      daily: 5,
-      hour: 2
-    }
-  }, definedTask)
-  task.src = definedTask.src
-  task.mode = definedTask.mode
-  task.location = definedTask.location
-  task.type = definedTask.type
-  task.frequency = definedTask.frequency
-  task.schedule = definedTask.schedule
-  task.key = definedTask.key
-  task.checkin = definedTask.checkin || false
-  task.deprecated = definedTask.deprecated || false
-  if (definedTask.url) task.url = definedTask.url
-  else delete task.url
-  let taskStatus = {}
-  taskStatus.platform = findTaskPlatform(task);
-  taskStatus.frequency = task.frequency
-  taskStatus.usage = getTaskUsageImmediately(taskId)
-  taskStatus.last_run_at = localStorage.getItem(`job${task.id}_lasttime`) ? parseInt(localStorage.getItem(`job${task.id}_lasttime`)) : null
-  taskStatus.last_run_description = taskStatus.last_run_at ? "上次运行： " + readableTime(DateTime.fromMillis(Number(taskStatus.last_run_at))) : "从未执行";
-
-  // 如果是签到任务，则读取签到状态
-  if (task.checkin) {
-    let checkinRecord = getSetting(`jjb_checkin_${task.key}`, null)
-    let today = DateTime.local().toISODate()
-    if (checkinRecord && (
-      checkinRecord.date == today ||
-      checkinRecord.date == DateTime.local().toFormat("o")
-    )) {
-      taskStatus.checked = true
-      taskStatus.checkin_description = "完成于：" + readableTime(DateTime.fromISO(checkinRecord.time)) + (checkinRecord.value ? "，领到：" + checkinRecord.value : "");
+      title: '未知任务'
     }
   }
 
-  // 如果是单次任务，则读取完成状态
-  if (task.onetimeKey) {
-    let onetimeRecord = getSetting(`task_onetime_${task.onetimeKey}`, null)
-    if (onetimeRecord) {
-      taskStatus.checked = true
-      taskStatus.checkin_description = `完成于：${readableTime(DateTime.fromISO(onetimeRecord.time))} ${onetimeRecord.message}`
-    }
+  const lastRunAt = Number(localStorage.getItem(`job${definition.id}_lasttime`))
+  return {
+    ...definition,
+    lastRunAt: Number.isFinite(lastRunAt) && lastRunAt > 0 ? lastRunAt : null
   }
-
-  // 如果是每日任务，则读取当日运行结果
-  if (!task.checkin && !task.onetimeKey && task.frequency == 'daily') {
-    task.messages = getTodayMessagesByTaskIdImmediately(task.id)
-    if (task.messages.length > 0) {
-      let lastDone = task.messages[0]
-      taskStatus.checked = true
-      taskStatus.checkin_description = "最近一次完成于：" + readableTime(DateTime.fromMillis(lastDone.timestamp)) + (lastDone.value ? "，领到：" + lastDone.value : "") + (lastDone.reward ? ({ goldCoin: "金币", bean: "京豆", coin: "钢镚" }[lastDone.reward] || "") : "");
-    }
-  }
-
-  // 如果限定平台
-  if (currentPlatform) {
-    if (task.type && task.type.indexOf(currentPlatform) < 0) {
-      taskStatus.unavailable = true
-    }
-  }
-  // 选择运行平台
-  if (!task.url) {
-    taskStatus.url = taskStatus.platform ? task.src[taskStatus.platform] : task.src[task.type[0]];
-  }
-  // 如果任务无可运行平台
-  if (!taskStatus.platform) {
-    taskStatus.suspended = true;
-    taskStatus.platform = task.type[0];
-  }
-  // 如果超出限制
-  if ((task.rateLimit.weekly && taskStatus.usage.weekly >= task.rateLimit.weekly) || taskStatus.usage.daily >= task.rateLimit.daily || taskStatus.usage.hour >= task.rateLimit.hour) {
-    taskStatus.pause = true;
-    taskStatus.pause_description = `超出频率限制`
-  }
-  // 如果是新任务
-  if (task.new) {
-    taskStatus.pause = true;
-    taskStatus.pause_description = `新任务`
-  }
-  return Object.assign(task, taskStatus)
 }
 
-let getTasks = function (currentPlatform) {
-  let taskList = tasks.map((task) => {
-    return getTask(task.id, currentPlatform)
-  })
-  return taskList.filter(task => !(task.unavailable || task.deprecated));
+function getTasks() {
+  return TASK_DEFINITIONS.map(task => getTask(task.id))
+}
+
+function getTasksForLocation(location) {
+  if (!location || !location.host) return []
+  return getTasks().filter(task => task.matches.some(match => (
+    match.host === location.host &&
+    (!match.pathname || String(location.pathname || '').startsWith(match.pathname))
+  )))
 }
 
 export {
-  priceProUrl,
-  liteSchedule,
-  frequencyOptionText,
-  mapFrequency,
-  tasks,
+  TASK_DEFINITIONS,
   getTask,
   getTasks,
-  findTaskPlatform
-};
+  getTasksForLocation
+}

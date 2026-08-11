@@ -1,5 +1,21 @@
 # Changelog
 
+## Ver2.1.0  2026-08-11
+
+### Changed
+- Rebuilt the Lite runtime around explicit boundaries: the service worker owns Chrome APIs, the offscreen document owns business/data orchestration, and focused content modules own JD page automation.
+- Reduced the persistent data model to recent orders and JD Bean check-in records; upgrades remove the obsolete task-log table and non-bean messages.
+- Replaced the legacy generic Chrome API proxy and task stack with two fixed daily alarms and a small explicit message protocol.
+- Isolated JD Bean balance-snapshot calculation from DOM automation while preserving silent success, failure-only Chrome notifications, and manual refresh behavior.
+- Made concurrent product-price lookups route by SKU and source tab instead of sharing one global price-protection page reference.
+
+### Removed
+- Removed legacy settings, auto-login/password handling, first-run guide, promotion/support UI, task-frequency/rate-limit code, price-chart scripts, mobile touch scripts, audio, unused images, and obsolete build dependencies.
+- Removed unused content-script access to JD Home and Passport pages and the unused `storage` permission.
+
+### Verified
+- Production build completes without warnings and generates only the four Lite JavaScript bundles plus required pages, rules, jQuery, and four icons.
+
 ## Ver2.0.2  2026-08-10
 
 ### Fixed

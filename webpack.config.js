@@ -1,6 +1,5 @@
 const path = require('path');
 const { VueLoaderPlugin } = require('vue-loader');
-const { CleanWebpackPlugin } = require('clean-webpack-plugin');
 const CopyPlugin = require('copy-webpack-plugin');
 const { EnvironmentPlugin, DefinePlugin } = require('webpack');
 const packageInfo = require('./package.json');
@@ -36,27 +35,6 @@ module.exports = {
   },
   module: {
     rules: [
-      {
-        test: /\.(png|jpg|gif)$/i,
-        type: 'asset/resource',
-        generator: {
-          filename: 'images/[name][ext][query]'
-        }
-      },
-      {
-        test: /\.svg$/,
-        use: [
-          'svg-url-loader'
-        ]
-      },
-      {
-        test: /\.less$/,
-        use: [
-          'style-loader',
-          'css-loader',
-          'less-loader'
-        ]
-      },
       {
         test: /\.css$/i,
         use: ['style-loader', 'css-loader'],
@@ -101,7 +79,6 @@ module.exports = {
         }
       ]
     }),
-    new CleanWebpackPlugin(),
     new VueLoaderPlugin(),
     new DefinePlugin({
       __VUE_OPTIONS_API__: true,
@@ -109,9 +86,7 @@ module.exports = {
     }),
     new EnvironmentPlugin({
       NODE_ENV: 'development',
-      BROWSER: 'chrome',
-      VERSION: packageInfo.version,
-      BUILDID: 0
+      VERSION: packageInfo.version
     })
   ]
 };
