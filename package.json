@@ -1,11 +1,12 @@
 {
   "name": "jingbaobao-lite",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "author": "Da",
   "private": true,
   "scripts": {
     "start": "npx webpack --config webpack.config.js",
     "build": "NODE_ENV=production npm start",
+    "test": "node --test tests/*.test.mjs",
     "dev": "webpack --watch"
   },
   "dependencies": {

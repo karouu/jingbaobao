@@ -68,7 +68,6 @@ module.exports = {
         },
         { from: 'public/popup.html', to: 'popup.html' },
         { from: 'public/offscreen.html', to: 'offscreen.html' },
-        { from: 'public/rules.json', to: 'rules.json' },
         {
           from: 'static/image/icon',
           to: 'static/image/icon'

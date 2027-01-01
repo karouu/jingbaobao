@@ -1,9 +1,11 @@
+import { TASK_IDS, URLS } from './shared/policy.js'
+
 const TASK_DEFINITIONS = [
   {
-    id: '1',
+    id: TASK_IDS.ORDERS,
     key: 'orders',
     title: '最近订单与价保',
-    url: 'https://pcsitepp-fm.jd.com/rest/pricepro/priceapply',
+    url: URLS.protection,
     schedule: { hour: 10, minute: 0 },
     matches: [
       { host: 'pcsitepp-fm.jd.com' },
@@ -11,10 +13,10 @@ const TASK_DEFINITIONS = [
     ]
   },
   {
-    id: '11',
+    id: TASK_IDS.BEAN,
     key: 'bean',
     title: '每日京豆签到',
-    url: 'https://bean.jd.com/myJingBean/list',
+    url: URLS.bean,
     schedule: { hour: 9, minute: 0 },
     matches: [
       { host: 'bean.jd.com', pathname: '/myJingBean/list' }
@@ -32,22 +34,26 @@ function getTask(taskId) {
     }
   }
 
-  const lastRunAt = Number(localStorage.getItem(`job${definition.id}_lasttime`))
-  return {
-    ...definition,
-    lastRunAt: Number.isFinite(lastRunAt) && lastRunAt > 0 ? lastRunAt : null
-  }
+  return { ...definition }
 }
 
 function getTasks() {
   return TASK_DEFINITIONS.map(task => getTask(task.id))
 }
 
+function isBeanPageUrl(url) {
+  try {
+    const page = new URL(url)
+    const target = new URL(URLS.bean)
+    return page.origin === target.origin && (page.pathname === target.pathname || page.pathname === `${target.pathname}/`)
+  } catch { return false }
+}
+
 function getTasksForLocation(location) {
   if (!location || !location.host) return []
   return getTasks().filter(task => task.matches.some(match => (
     match.host === location.host &&
-    (!match.pathname || String(location.pathname || '').startsWith(match.pathname))
+    (!match.pathname || location.pathname === match.pathname || location.pathname === `${match.pathname}/`)
   )))
 }
 
@@ -55,5 +61,6 @@ export {
   TASK_DEFINITIONS,
   getTask,
   getTasks,
+  isBeanPageUrl,
   getTasksForLocation
 }

@@ -1,260 +1,303 @@
-import { compactText, isVisible, sendMessage } from './runtime'
+import { compactText } from '../shared/text.js'
+import { BEAN_POLICY, TASK_IDS } from '../shared/policy.js'
+import { ACTIONS, WORKER_REQUESTS } from '../shared/protocol.js'
+import { createBeanPage, SIGN_ROOT_SELECTOR } from './bean-checkin/page.js'
+import { createConfirmationStore } from './bean-checkin/confirmation.js'
+import { createBeanResultReporter } from './bean-checkin/result-reporter.js'
 
-const TASK_ID = '11'
-const SIGN_ROOT_SELECTOR = '#mybean-sign, #bean-sign-component, .mybean-card'
+export function createBeanCheckin({ window, document, sendMessage, delay, now = Date.now }) {
+  const { getBeanBalance, isAlreadySigned, findCheckinButton, clickCheckinButton, elementMarker } = createBeanPage({ window, document })
+  const {
+    restoreRun, savePendingConfirmation, clearPendingConfirmation, saveInitialRead, clearInitialRead
+  } = createConfirmationStore({ window, now })
 
-function parseBeanNumber(value) {
-  if (typeof value === 'number' && value >= 0) return value
-  const match = String(value || '').replace(/,/g, '').match(/[0-9]+/)
-  return match ? Number(match[0]) : null
-}
-
-function queryVisible(selector, root = document) {
-  return Array.from(root.querySelectorAll(selector)).filter(isVisible)
-}
-
-function getDomBeanBalance() {
-  const preciseSelectors = [
-    '.my-card-bean-num',
-    '.my-card-bean-num-container .num',
-    '.my-card-bean-num-container [class*="num"]',
-    '[class*="my-card-bean-num"]'
-  ]
-  for (const selector of preciseSelectors) {
-    for (const element of queryVisible(selector)) {
-      const balance = parseBeanNumber(element.textContent)
-      if (balance !== null) return balance
-    }
-  }
-
-  const patterns = [
-    /(?:京豆余额|当前京豆|可用京豆|京豆总数|京豆数量|我的京豆|余额)(?:为|:|：)?([0-9,]+)/,
-    /(?:余额|当前|可用)(?:[^0-9]{0,12})([0-9,]+)(?:个)?京豆/,
-    /([0-9,]+)(?:个)?京豆(?:余额|可用)?/
-  ]
-  const selector = [
-    '[class*="balance"]', '[class*="Balance"]', '[class*="bean"]',
-    '[class*="Bean"]', '[class*="amount"]', '[class*="Amount"]',
-    '[class*="num"]', '[class*="Num"]', '[class*="count"]', '[class*="Count"]'
-  ].join(',')
-
-  for (const element of queryVisible(selector)) {
-    const marker = compactText([
-      element.textContent,
-      element.className,
-      element.id
-    ].filter(Boolean).join(' '))
-    if (!marker || marker.length > 160 || !/(京豆|余额|当前|可用|bean)/i.test(marker)) continue
-    for (const pattern of patterns) {
-      const match = marker.match(pattern)
-      const balance = match ? parseBeanNumber(match[1]) : null
-      if (balance !== null) return balance
-    }
-  }
-  return null
-}
-
-function getStoredBeanBalance() {
-  for (const storage of [window.sessionStorage, window.localStorage]) {
-    for (const key of ['overview', 'beanOverview', 'myBeanOverview']) {
-      try {
-        const raw = storage.getItem(key)
-        if (!raw) continue
-        const data = JSON.parse(raw)
-        const balance = parseBeanNumber(data.balanceStr || data.balance || data.beanBalance || data.jdBean)
-        if (balance !== null) return balance
-      } catch (error) {
-        // A JD-owned storage value may not be JSON; continue to the next source.
-      }
-    }
-  }
-  return null
-}
-
-function getBeanBalance() {
-  return getDomBeanBalance() ?? getStoredBeanBalance()
-}
-
-function getSignRoot() {
-  return queryVisible(SIGN_ROOT_SELECTOR)[0] || null
-}
-
-function isAlreadySigned() {
-  const root = getSignRoot()
-  if (!root) return false
-
-  const current = queryVisible('.node.current', root)[0]
-  if (current) {
-    const currentClass = String(current.className || '')
-    if (/(no-sign|nosign|un-sign|unsigned|continuity-no-sign)/i.test(currentClass)) return false
-    if (/(continuity-sign|has-sign|already-sign|sign-in|signed|finish|complete|done|success)/i.test(currentClass)) return true
-  }
-
-  // JD's current SDK marks today's completed node as `prev sign-in` and moves
-  // the `current` marker to a node whose label is “明天”.
-  const completed = queryVisible('.node.sign-in, .node.signed, .node.has-sign, .node.continuity-sign', root)[0]
-  if (completed && completed.classList.contains('prev') && /^(明天|tomorrow)$/i.test(compactText(current?.textContent))) {
-    return true
-  }
-
-  return /(今日已签到|已签到|已领取|明天再来)/.test(compactText(root.textContent))
-}
-
-function elementMarker(element) {
-  return compactText([
-    element.textContent,
-    element.getAttribute('aria-label'),
-    element.title,
-    element.className,
-    element.id,
-    element.getAttribute('href'),
-    element.getAttribute('onclick'),
-    element.getAttribute('clstag'),
-    element.getAttribute('data-click'),
-    element.getAttribute('data-event')
-  ].filter(Boolean).join(' '))
-}
-
-function isDisabledEntry(element, marker) {
-  return element.matches(':disabled, [disabled], .disabled, .disable, .disable-apply') ||
-    /(已签到|已领取|明天再来|签到记录|签到日历|签到明细|规则|攻略|任务|去完成)/.test(marker)
-}
-
-function findCheckinButton() {
-  const root = getSignRoot()
-  if (root && /(签到领?京豆|今天|明天|后天|连签|京豆)/.test(compactText(root.textContent))) {
-    const sdkButton = queryVisible('#bean-sign-component .btn, .btn', root)
-      .find(element => !element.matches(':disabled, [disabled], .disabled, .disable'))
-    if (sdkButton) return sdkButton
-  }
-
-  const candidates = queryVisible([
-    'a', 'button', '[role="button"]', '[tabindex]', '[class*="sign"]',
-    '[class*="Sign"]', '[class*="check"]', '[class*="Check"]',
-    '[class*="qiandao"]', '[class*="bean"]', 'div', 'span'
-  ].join(',')).filter(element => {
-    const marker = elementMarker(element)
-    if (!marker || marker.length > 600 || isDisabledEntry(element, marker)) return false
-    return /(签到领?京豆|领京豆|领取京豆|立即签到|马上签到|去签到|点此签到|每日签到|打卡领|签到有礼)/.test(marker) ||
-      (/(sign|signin|checkin|qiandao|qd|bean)/i.test(marker) && /(京豆|签到|领|receive|award|bean)/i.test(marker))
-  })
-
-  const score = element => {
-    const marker = elementMarker(element)
-    let value = 0
-    if (/(签到领?京豆|领取京豆|领京豆)/.test(marker)) value += 5
-    if (/(立即签到|马上签到|去签到|点此签到|每日签到)/.test(marker)) value += 4
-    if (/(button|btn|sign|checkin|qiandao|qd)/i.test(marker)) value += 2
-    if (/^(A|BUTTON)$/i.test(element.tagName)) value += 2
-    if (marker.length < 120) value += 1
-    return value
-  }
-  return candidates.sort((left, right) => score(right) - score(left))[0] || null
-}
-
-function clickCheckinButton(element) {
-  try {
-    element.scrollIntoView({ block: 'center', inline: 'center' })
-  } catch (error) {
-    // Scrolling is optional.
-  }
-
-  const options = { bubbles: true, cancelable: true, view: window }
-  for (const eventType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
-    const EventType = eventType.startsWith('pointer') && window.PointerEvent
-      ? window.PointerEvent
-      : window.MouseEvent
-    element.dispatchEvent(new EventType(eventType, options))
-  }
-  element.click()
-}
-
-function runBeanCheckin(task) {
-  if (!task || String(task.id) !== TASK_ID || window.top !== window) return
-
-  sendMessage({ action: 'runStatus', taskId: TASK_ID })
-  let finished = false
-  let attempts = 0
-  let clicked = false
-  let pageMarker = ''
-  let initialBalance = null
-
-  const report = (status, content, value = null, balance = null) => {
-    if (finished) return
-    finished = true
-    sendMessage({
-      action: 'beanCheckinPageResult',
-      taskId: TASK_ID,
-      payload: { status, content, value, balance }
+  async function focusTaskPage() {
+    const response = await sendMessage({ target: 'worker', type: WORKER_REQUESTS.FOCUS_BEAN }, {
+      timeoutMs: BEAN_POLICY.resultMessageTimeoutMs
     })
+    if (response?.focused) await delay(BEAN_POLICY.focusSettleMs)
   }
 
-  const reportSuccess = (content, value, waitForValue) => {
-    const expectedBalance = initialBalance !== null && value ? initialBalance + value : null
-    let balanceAttempts = 0
-    const waitForBalance = () => {
-      if (finished) return
-      balanceAttempts += 1
-      const balance = getBeanBalance()
-      const inferredValue = !value && initialBalance !== null && balance !== null && balance > initialBalance
-        ? balance - initialBalance
-        : value
-      const ready = expectedBalance !== null
-        ? balance !== null && balance >= expectedBalance
-        : Boolean(inferredValue) || (!waitForValue && isAlreadySigned()) || balanceAttempts >= 6
-      if (ready) {
-        report('success', content || '今日京豆签到已完成', inferredValue, balance)
-      } else {
-        window.setTimeout(waitForBalance, 1000)
+  async function waitForCheckinClickResponse(beforeBalance) {
+    const deadline = now() + BEAN_POLICY.clickResponseTimeoutMs
+    while (now() < deadline) {
+      await delay(BEAN_POLICY.clickResponsePollMs)
+      const currentBalance = getBeanBalance()
+      if (isAlreadySigned() || (currentBalance !== null && currentBalance > beforeBalance)) return true
+    }
+    return false
+  }
+
+  function runBeanCheckin(task) {
+    if (!task || String(task.id) !== TASK_IDS.BEAN || window.top !== window) return
+
+    sendMessage({ action: ACTIONS.RUN_STATUS, taskId: TASK_IDS.BEAN })
+    const { pendingConfirmation, initialRead, runToken, startedAt, pageOpenedAt, phaseStartedAt } = restoreRun(task.runToken)
+    let activity = 'inspecting'
+    let attempts = 0
+    let initialRecoveryAttempted = false
+    let pageMarker = ''
+    let initialBalance = null
+    let lastBalance = null
+    let observedBalance = null
+    let balanceObservedAt = 0
+    let inspectionTimer = null
+    let deadlineTimer = null
+    let finalReadUntil = null
+    let committedClickAttempts = pendingConfirmation?.clickAttempts || 0
+    let deadlineAt = phaseStartedAt + BEAN_POLICY.pageTimeoutMs
+
+    const scheduleInspection = (milliseconds = 1000) => {
+      if (inspectionTimer !== null) window.clearTimeout(inspectionTimer)
+      inspectionTimer = window.setTimeout(inspect, milliseconds)
+    }
+
+    const reporter = createBeanResultReporter({
+      runToken, sendMessage, delay, now,
+      onReport() {
+        if (inspectionTimer !== null) window.clearTimeout(inspectionTimer)
+        if (deadlineTimer !== null) window.clearTimeout(deadlineTimer)
+      },
+      onAcknowledged() {
+        clearPendingConfirmation()
+        clearInitialRead()
+      }
+    })
+    const { report } = reporter
+
+    const performCheckinClick = async (observedBeforeFocus) => {
+      activity = 'preparing-click'
+      await focusTaskPage()
+      if (reporter.terminal) return
+
+      // JD can update the existing button in place. isConnected alone does
+      // not tell us that the button is enabled or that a retry is still due.
+      const target = findCheckinButton()
+      if (!target || isAlreadySigned() || getBeanBalance() !== observedBeforeFocus ||
+        (pendingConfirmation && now() >= deadlineAt)) {
+        activity = 'inspecting'
+        pageMarker = '签到窗口聚焦后入口发生变化，正在重新识别'
+        inspect()
+        return
+      }
+
+      // Commit the phase transition only when the target and baseline are
+      // still usable. A rerender during focus must not erase a previous click.
+      const beforeBalance = pendingConfirmation?.beforeBalance ?? observedBeforeFocus
+      const clickAttempts = committedClickAttempts + 1
+      const confirmationStartedAt = pendingConfirmation?.confirmationStartedAt ?? now()
+      if (!savePendingConfirmation(beforeBalance, startedAt, clickAttempts, {
+        ...pendingConfirmation, confirmationStartedAt, runToken
+      })) {
+        void report('failed', '无法暂存签到前京豆余额，本次签到未执行')
+        return
+      }
+      clearInitialRead()
+      activity = 'awaiting-reload'
+      committedClickAttempts = clickAttempts
+      deadlineAt = confirmationStartedAt + BEAN_POLICY.pageTimeoutMs
+      finalReadUntil = null
+      if (deadlineTimer !== null) window.clearTimeout(deadlineTimer)
+      deadlineTimer = window.setTimeout(onDeadline, Math.max(0, deadlineAt - now()))
+
+      try {
+        clickCheckinButton(target)
+        await waitForCheckinClickResponse(beforeBalance)
+      } catch (error) {
+        pageMarker = `签到点击执行异常：${error && error.message || error}`
+      }
+      // The next load is the authoritative balance check. Restoring focus here
+      // can prevent JD from initializing its widget on that confirmation load.
+      if (!reporter.terminal) {
+        try { window.location.reload() }
+        catch { void report('failed', '已尝试签到，但无法重新打开页面确认余额，请重新运行任务', null, lastBalance) }
       }
     }
-    waitForBalance()
+
+    const runEffect = operation => {
+      void operation.catch(error => {
+        void report('failed', `签到页面准备异常：${error?.message || error}`, null, lastBalance)
+      })
+    }
+
+    const reportTimeout = () => {
+      let content
+      if (pendingConfirmation) {
+        const detail = lastBalance === null
+          ? '第二次打开我的京豆页面后仍未读取到余额'
+          : `签到前京豆余额${pendingConfirmation.beforeBalance}，第二次打开页面余额${lastBalance}，余额未增加`
+        content = `${detail}，已尝试签到${committedClickAttempts}次，本次签到未确认成功`
+      } else if (initialBalance === null) {
+        content = '我的京豆页面未读取到签到前京豆余额，本次未执行签到，请确认京东页面已加载'
+      } else if (committedClickAttempts > 0) {
+        content = '已点击京豆签到入口，但未能重新打开页面确认余额变化'
+      } else if (activity === 'preparing-click') {
+        content = '已读取签到前京豆余额，但签到入口尚未就绪，本次未执行签到'
+      } else {
+        content = `我的京豆页面未找到可点击签到入口。${pageMarker || '页面未出现京豆签到模块'}`
+      }
+      void report('failed', content, null, lastBalance)
+    }
+
+    const recoverInitialPage = async () => {
+      initialRecoveryAttempted = true
+      activity = 'recovering'
+      await focusTaskPage()
+      if (reporter.terminal) return
+      if (now() >= deadlineAt || getBeanBalance() !== null) {
+        activity = 'inspecting'
+        inspect()
+        return
+      }
+      if (!saveInitialRead({ startedAt, phaseStartedAt, runToken, reloads: (initialRead?.reloads || 0) + 1 })) {
+        // Without durable metadata a reload could reset the budget forever.
+        activity = 'inspecting'
+        scheduleInspection()
+        return
+      }
+      // Recover an uninitialized widget before clicking; the reload retains
+      // the first page's deadline and cannot become a new sign-in attempt.
+      try { window.location.reload() }
+      catch {
+        activity = 'inspecting'
+        scheduleInspection()
+      }
+    }
+
+    const inspectPage = () => {
+      attempts += 1
+      const pageText = compactText(document.body?.innerText)
+      const rawBalance = getBeanBalance()
+      if (rawBalance !== observedBalance) {
+        observedBalance = rawBalance
+        balanceObservedAt = now()
+      }
+      const currentBalance = rawBalance !== null && now() - balanceObservedAt >= BEAN_POLICY.balanceStabilityMs
+        ? rawBalance
+        : null
+      if (currentBalance !== null) lastBalance = currentBalance
+      if (/我的京豆/.test(pageText)) pageMarker = '我的京豆页面已加载'
+      if (/(签到|京豆)/.test(pageText)) pageMarker = '页面包含签到/京豆模块'
+
+      if (pendingConfirmation) {
+        if (currentBalance !== null && currentBalance > pendingConfirmation.beforeBalance) {
+          void report(
+            'success',
+            `重新打开页面后京豆余额由${pendingConfirmation.beforeBalance}增加到${currentBalance}`,
+            currentBalance - pendingConfirmation.beforeBalance,
+            currentBalance
+          )
+          return
+        }
+
+        if (
+          attempts >= BEAN_POLICY.clickRetryGraceAttempts &&
+          now() < deadlineAt &&
+          currentBalance !== null &&
+          !isAlreadySigned() &&
+          pendingConfirmation.clickAttempts < BEAN_POLICY.maxClickAttempts
+        ) {
+          const retryButton = findCheckinButton()
+          if (retryButton) {
+            pageMarker = `第${pendingConfirmation.clickAttempts + 1}次尝试京豆签到`
+            runEffect(performCheckinClick(currentBalance))
+            return
+          }
+        }
+
+        if (rawBalance === null &&
+          now() - pageOpenedAt >= BEAN_POLICY.confirmationReloadGraceMs &&
+          pendingConfirmation.confirmationReloads < BEAN_POLICY.maxConfirmationReloads &&
+          now() + BEAN_POLICY.balanceStabilityMs < deadlineAt) {
+          if (!savePendingConfirmation(pendingConfirmation.beforeBalance, startedAt,
+            pendingConfirmation.clickAttempts, {
+              ...pendingConfirmation,
+              confirmationReloads: pendingConfirmation.confirmationReloads + 1
+            })) {
+            void report('failed', '无法保存余额确认状态，未能重新打开确认页面')
+            return
+          }
+          // Reopen only the balance page, never repeat a sign-in click because
+          // its balance widget failed to load. The baseline/deadline survive.
+          activity = 'awaiting-reload'
+          window.location.reload()
+          return
+        }
+        waitOrTimeout()
+        return
+      }
+
+      if (currentBalance !== null) initialBalance = currentBalance
+
+      if (/(请先登录|登录后查看|账号登录)/.test(pageText)) {
+        void report('failed', '我的京豆页面未登录，请登录京东后重新运行任务')
+        return
+      }
+
+      if (rawBalance === null && !initialRecoveryAttempted &&
+        (initialRead?.reloads || 0) < BEAN_POLICY.maxInitialReloads &&
+        now() - pageOpenedAt >= BEAN_POLICY.initialReloadGraceMs &&
+        now() + BEAN_POLICY.resultMessageTimeoutMs + BEAN_POLICY.focusSettleMs + BEAN_POLICY.balanceStabilityMs < deadlineAt) {
+        runEffect(recoverInitialPage())
+        return
+      }
+
+      if (isAlreadySigned()) {
+        if (currentBalance !== null) {
+          void report('success', '页面显示今日京豆签到已完成，已刷新当前余额', null, currentBalance)
+        } else {
+          pageMarker = '页面显示今日已签到，正在读取当前京豆余额'
+          waitOrTimeout()
+        }
+        return
+      }
+
+      const button = findCheckinButton()
+      if (button) {
+        if (currentBalance === null) {
+          pageMarker = '已找到签到入口，正在读取签到前京豆余额'
+          waitOrTimeout()
+          return
+        }
+        pageMarker = button.closest(SIGN_ROOT_SELECTOR)
+          ? '已找到京豆签到 SDK 图片按钮'
+          : `已找到签到入口：${elementMarker(button).slice(0, 80)}`
+        runEffect(performCheckinClick(currentBalance))
+        return
+      }
+
+      waitOrTimeout()
+    }
+
+    const waitOrTimeout = () => {
+      if (finalReadUntil !== null && now() >= finalReadUntil) reportTimeout()
+      else scheduleInspection()
+    }
+
+    const inspect = () => {
+      if (reporter.terminal || activity !== 'inspecting') return
+      // Delayed callbacks can run after JD has painted the balance. Before
+      // failing, take a fresh pair of readings, with just one stability window
+      // of grace (never another full phase or a confirmation retry click).
+      if (now() >= deadlineAt && finalReadUntil === null) finalReadUntil = now() + BEAN_POLICY.balanceStabilityMs
+      try {
+        inspectPage()
+      } catch (error) {
+        void report('failed', `签到页面检查异常：${error && error.message || error}`, null, lastBalance)
+      }
+    }
+
+    const onDeadline = () => {
+      if (reporter.terminal) return
+      if (activity !== 'inspecting') reportTimeout()
+      else inspect()
+    }
+    deadlineTimer = window.setTimeout(onDeadline, Math.max(0, deadlineAt - now()))
+    if (pendingConfirmation) {
+      // A navigation may leave JD's SDK waiting for a visible/focused page.
+      // Re-establish task-window focus on this load, not only before the click.
+      runEffect(focusTaskPage().then(inspect))
+    } else inspect()
   }
-
-  const inspect = () => {
-    if (finished) return
-    attempts += 1
-    const pageText = compactText(document.body?.innerText)
-    if (initialBalance === null) initialBalance = getBeanBalance()
-    if (/我的京豆/.test(pageText)) pageMarker = '我的京豆页面已加载'
-    if (/(签到|京豆)/.test(pageText)) pageMarker = '页面包含签到/京豆模块'
-
-    const reward = pageText.match(/签到成功[^+]{0,100}\+([0-9]+)/)
-    if (/(签到成功|领取成功)/.test(pageText)) {
-      reportSuccess('今日京豆签到已完成', reward ? Number(reward[1]) : null, clicked)
-      return
-    }
-
-    if (isAlreadySigned()) {
-      if (clicked) reportSuccess('今日京豆签到已完成', null, true)
-      else report('success', '今日京豆签到已完成', null, getBeanBalance())
-      return
-    }
-
-    if (/(请先登录|登录后查看|账号登录)/.test(pageText)) {
-      report('failed', '我的京豆页面未登录，请登录京东后重新运行任务')
-      return
-    }
-
-    const button = findCheckinButton()
-    if (button && !clicked) {
-      clicked = true
-      pageMarker = button.closest(SIGN_ROOT_SELECTOR)
-        ? '已找到京豆签到 SDK 图片按钮'
-        : `已找到签到入口：${elementMarker(button).slice(0, 80)}`
-      clickCheckinButton(button)
-    }
-
-    if (attempts >= 75) {
-      report('failed', clicked
-        ? `已点击京豆签到入口，但页面未返回签到结果，请稍后重试。${pageMarker}`
-        : `我的京豆页面未找到可点击签到入口，请确认页面已登录。${pageMarker || '页面未出现京豆签到模块'}`)
-      return
-    }
-    window.setTimeout(inspect, 1000)
-  }
-
-  inspect()
+  return { runBeanCheckin }
 }
-
-export { runBeanCheckin }
