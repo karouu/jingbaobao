@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+- Added a [restore guide](README.md#从-github-恢复项目) for the default `jbb_lite` branch. It explains how to rebuild from the lockfile, reload the unpacked extension and check existing data without initiating a check-in or a price protection claim.
+- Clarified what GitHub does not restore: local screenshots, generated files and the Chrome profile's extension data. Keep the existing extension ID, profile and load path when preserving history. The legacy full extension remains on `master`.
+- Documentation only. The current extension release remains **2.3.0**.
+
 ## Ver2.3.0  2026-12-12
 
 ### Added
